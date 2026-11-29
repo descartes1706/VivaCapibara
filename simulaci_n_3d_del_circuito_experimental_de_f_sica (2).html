@@ -1,0 +1,1433 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulación 3D — Circuito Experimental de Física</title>
+    <!-- Tailwind CSS para interfaz limpia y adaptable -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js r128 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Fuente Inter y JetBrains Mono para telemetría -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        * { box-sizing: border-box; user-select: none; }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #f8fafc;
+            color: #0f172a;
+        }
+        #canvas-container {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #f1f5f9;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+        .mono { font-family: 'JetBrains Mono', monospace; }
+        .hud-panel {
+            background: rgba(255, 255, 255, 0.92);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid #cbd5e1;
+            box-shadow: 0 4px 14px -2px rgba(15, 23, 42, 0.08);
+        }
+        .card-box {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+        }
+        .marker-label {
+            position: absolute;
+            transform: translate(-50%, -100%);
+            pointer-events: none;
+            z-index: 5;
+            transition: opacity 0.15s ease;
+        }
+        /* Estilo del slider de tiempo */
+        input[type=range].time-slider {
+            -webkit-appearance: none;
+            appearance: none;
+            background: transparent;
+            cursor: pointer;
+        }
+        input[type=range].time-slider::-webkit-slider-runnable-track {
+            height: 7px;
+            border-radius: 999px;
+            background: #e2e8f0;
+            border: 1px solid #cbd5e1;
+        }
+        input[type=range].time-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #1d4ed8;
+            border: 2px solid #ffffff;
+            margin-top: -5px;
+            box-shadow: 0 1px 4px rgba(15, 23, 42, 0.3);
+        }
+        /* Scrollbar sutil en panel derecho */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #f8fafc; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    </style>
+</head>
+<body class="flex flex-col md:flex-row w-screen h-screen overflow-hidden bg-slate-50 text-slate-900">
+
+    <!-- =====================================================================
+         MITAD IZQUIERDA (50% ancho en escritorio / 50% alto arriba en móvil):
+         Visor 3D completamente despejado con controles compactos de cámara
+         ===================================================================== -->
+    <section id="left-viewport" class="relative w-full md:w-1/2 h-1/2 md:h-full border-b md:border-b-0 md:border-r border-slate-200 flex-shrink-0">
+        <!-- Contenedor del canvas Three.js -->
+        <div id="canvas-container"></div>
+
+        <!-- Capa de etiquetas 3D proyectadas dentro del visor izquierdo -->
+        <div id="labels-layer" class="absolute inset-0 pointer-events-none z-10 overflow-hidden"></div>
+
+        <!-- Barra compacta superior izquierda: Cámara y cotas -->
+        <div class="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+            <div class="hud-panel rounded-xl p-1 pointer-events-auto flex flex-wrap items-center gap-1">
+                <button data-cam="iso" class="cam-btn px-2.5 py-1.5 rounded-lg bg-blue-900 text-white font-semibold text-xs transition cursor-pointer">
+                    Perspectiva
+                </button>
+                <button data-cam="top" class="cam-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 text-xs font-medium transition cursor-pointer">
+                    Superior
+                </button>
+                <button data-cam="side" class="cam-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 text-xs font-medium transition cursor-pointer">
+                    Lateral
+                </button>
+                <button data-cam="follow" class="cam-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 text-xs font-medium transition cursor-pointer">
+                    Seguir Carrito
+                </button>
+                <button id="btn-reset-cam" class="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium border border-slate-300 transition cursor-pointer" title="Restaurar encuadre inicial">
+                    Centrar
+                </button>
+            </div>
+
+            <button id="btn-toggle-labels" class="hud-panel pointer-events-auto px-2.5 py-1.5 rounded-xl text-slate-700 hover:bg-slate-100 text-xs font-semibold transition cursor-pointer">
+                Cotas P0–P5
+            </button>
+        </div>
+
+        <!-- Leyenda sutil de ejes en la esquina inferior izquierda -->
+        <div class="absolute bottom-2.5 left-3 z-20 pointer-events-none">
+            <div class="bg-white/90 backdrop-blur-md border border-slate-300 rounded-lg px-2.5 py-1 flex items-center gap-3 text-[10px] mono text-slate-600 shadow-sm">
+                <span class="text-slate-500">Origen (0,0,0) · 1u = 1cm</span>
+                <span class="text-rose-700 font-semibold">+X Avance</span>
+                <span class="text-teal-700 font-semibold">+Y Altura</span>
+                <span class="text-blue-700 font-semibold">+Z Lateral</span>
+            </div>
+        </div>
+    </section>
+
+    <!-- =====================================================================
+         MITAD DERECHA (50% ancho en escritorio / 50% alto abajo en móvil):
+         Panel de control, barra de tiempo y telemetría completa
+         ===================================================================== -->
+    <aside id="right-panel" class="w-full md:w-1/2 h-1/2 md:h-full overflow-y-auto bg-slate-50 p-4 sm:p-5 space-y-4">
+
+        <!-- 1. Encabezado y Selectores de Modelo y Carga -->
+        <div class="card-box rounded-2xl p-4">
+            <div class="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-slate-200">
+                <div>
+                    <div class="flex items-center gap-2">
+                        <span class="w-2 h-2 rounded-full bg-blue-800"></span>
+                        <span class="text-[11px] font-semibold uppercase tracking-wider text-blue-900">Simulación Cinemática y Dinámica</span>
+                    </div>
+                    <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-snug mt-0.5">Circuito Experimental de Física</h1>
+                </div>
+                <span id="hud-badge-mode" class="px-2.5 py-1 rounded-lg text-xs font-bold uppercase bg-blue-50 text-blue-900 border border-blue-200">
+                    Exp · 300 g
+                </span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+                <!-- Selector de Modelo -->
+                <div>
+                    <span class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold block mb-1.5">Modelo de Trayectoria</span>
+                    <div class="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                        <button id="btn-mode-exp" class="px-2.5 py-1.5 rounded-lg bg-blue-900 text-white font-semibold text-xs transition cursor-pointer text-center shadow-sm">
+                            Experimental<span class="block text-[9px] font-normal opacity-85">t_tot = 4.673 s</span>
+                        </button>
+                        <button id="btn-mode-teo" class="px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-white/80 font-medium text-xs transition cursor-pointer text-center">
+                            Teórico<span class="block text-[9px] font-normal opacity-75">t_tot = 3.795 s</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Selector de Carga (+250g del carrito) -->
+                <div>
+                    <span class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold block mb-1.5">Carga + Carrito (250 g)</span>
+                    <div class="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                        <button id="btn-mass-50" class="px-2.5 py-1.5 rounded-lg bg-teal-700 text-white font-semibold text-xs transition cursor-pointer text-center shadow-sm">
+                            50 g<span class="block text-[9px] font-normal opacity-90">300 g totales</span>
+                        </button>
+                        <button id="btn-mass-250" class="px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-white/80 font-medium text-xs transition cursor-pointer text-center">
+                            250 g<span class="block text-[9px] font-normal opacity-75">500 g totales</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 2. Barra de Progreso del Tiempo y Controles de Reproducción -->
+        <div class="card-box rounded-2xl p-4">
+            <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+                <div>
+                    <span class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold block">Tramo Activo</span>
+                    <span id="hud-section-name" class="text-sm sm:text-base font-bold text-blue-900">T1: Primer rampa (15°)</span>
+                </div>
+                <div class="text-right">
+                    <span class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold block">Tiempo Transcurrido</span>
+                    <span id="hud-time" class="mono text-base sm:text-lg font-bold text-slate-900">0.000 s <span class="text-xs font-normal text-slate-500">/ 4.673 s</span></span>
+                </div>
+            </div>
+
+            <!-- Slider continuo del tiempo -->
+            <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 mb-3">
+                <input id="time-slider" type="range" min="0" max="4.6733" step="0.001" value="0" class="w-full time-slider">
+                <div id="timeline-markers" class="flex justify-between text-[10px] text-slate-500 mt-1.5 mono">
+                    <span>T1 (0s)</span>
+                    <span>T2 (1.38s)</span>
+                    <span>T3 (2.23s)</span>
+                    <span>T4 (3.03s)</span>
+                    <span>T5 (4.34s)</span>
+                </div>
+            </div>
+
+            <!-- Botones de reproducción y velocidad -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5">
+                    <button id="btn-play" class="px-3.5 py-2 rounded-xl bg-blue-800 hover:bg-blue-900 text-white font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-sm">
+                        <svg id="icon-play" class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z"/></svg>
+                        <svg id="icon-pause" class="w-3.5 h-3.5 hidden" fill="currentColor" viewBox="0 0 20 20"><path d="M5.75 3a.75.75 0 00-.75.75v12.5c0 .414.336.75.75.75h1.5a.75.75 0 00.75-.75V3.75A.75.75 0 007.25 3h-1.5zM12.75 3a.75.75 0 00-.75.75v12.5c0 .414.336.75.75.75h1.5a.75.75 0 00.75-.75V3.75a.75.75 0 00-.75-.75h-1.5z"/></svg>
+                        <span id="txt-play">Iniciar</span>
+                    </button>
+                    <button id="btn-step-back" class="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 mono text-xs border border-slate-300 transition cursor-pointer" title="Retroceder 0.05 s">
+                        -0.05s
+                    </button>
+                    <button id="btn-step-fwd" class="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 mono text-xs border border-slate-300 transition cursor-pointer" title="Avanzar 0.05 s">
+                        +0.05s
+                    </button>
+                    <button id="btn-reset" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-xs border border-slate-300 transition cursor-pointer">
+                        Reiniciar
+                    </button>
+                </div>
+
+                <!-- Velocidad de reproducción -->
+                <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                    <span class="text-[10px] text-slate-500 px-1.5 font-medium">Vel:</span>
+                    <button data-speed="0.25" class="speed-btn px-2 py-1 rounded-lg text-slate-600 hover:bg-white text-xs mono cursor-pointer">0.25x</button>
+                    <button data-speed="0.5" class="speed-btn px-2 py-1 rounded-lg text-slate-600 hover:bg-white text-xs mono cursor-pointer">0.5x</button>
+                    <button data-speed="1" class="speed-btn px-2 py-1 rounded-lg bg-slate-800 text-white font-semibold text-xs mono cursor-pointer">1.0x</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 3. Coordenadas Cartesianas Espaciales (X, Y, Z) -->
+        <div class="card-box rounded-2xl p-4">
+            <div class="flex items-center justify-between mb-2.5">
+                <span class="text-xs uppercase tracking-wider text-slate-800 font-bold">Coordenadas Cartesianas Espaciales (X, Y, Z)</span>
+                <span class="text-[10px] text-slate-500 mono">Origen: P0_piso (0, 0, 0)</span>
+            </div>
+            <div class="grid grid-cols-3 gap-2.5 text-center">
+                <div class="bg-slate-50 rounded-xl p-2.5 border border-rose-200">
+                    <span class="text-[11px] text-rose-700 font-bold block">Eje X (Avance)</span>
+                    <span id="hud-coord-x-m" class="mono font-bold text-sm sm:text-base text-slate-900 block mt-0.5">0.0000 m</span>
+                    <span id="hud-coord-x-cm" class="mono text-xs text-slate-500 block">0.00 cm</span>
+                </div>
+                <div class="bg-slate-50 rounded-xl p-2.5 border border-teal-200">
+                    <span class="text-[11px] text-teal-700 font-bold block">Eje Y (Altura)</span>
+                    <span id="hud-coord-y-m" class="mono font-bold text-sm sm:text-base text-slate-900 block mt-0.5">0.5432 m</span>
+                    <span id="hud-coord-y-cm" class="mono text-xs text-slate-500 block">54.32 cm</span>
+                </div>
+                <div class="bg-slate-50 rounded-xl p-2.5 border border-blue-200">
+                    <span class="text-[11px] text-blue-700 font-bold block">Eje Z (Lateral)</span>
+                    <span id="hud-coord-z-m" class="mono font-bold text-sm sm:text-base text-slate-900 block mt-0.5">0.0000 m</span>
+                    <span id="hud-coord-z-cm" class="mono text-xs text-slate-500 block">0.00 cm</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- 4. Cinemática Longitudinal y Balance de Energía -->
+        <div class="card-box rounded-2xl p-4 space-y-3">
+            <span class="text-xs uppercase tracking-wider text-slate-800 font-bold block">Cinemática y Balance Energético</span>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                    <span class="text-[10px] text-slate-500 block">Arco recorrido s(t)</span>
+                    <span id="hud-pos" class="mono font-bold text-xs sm:text-sm text-slate-900 mt-0.5 block">0.0000 m</span>
+                </div>
+                <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                    <span class="text-[10px] text-slate-500 block">Velocidad v(t)</span>
+                    <span id="hud-vel" class="mono font-bold text-xs sm:text-sm text-blue-800 mt-0.5 block">0.000 m/s</span>
+                </div>
+                <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                    <span class="text-[10px] text-slate-500 block">Aceleración a(t)</span>
+                    <span id="hud-acc" class="mono font-bold text-xs sm:text-sm text-amber-700 mt-0.5 block">+1.271 m/s²</span>
+                </div>
+                <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                    <span class="text-[10px] text-slate-500 block">Fricción μ / Ángulo θ</span>
+                    <span id="hud-mu-angle" class="mono font-bold text-xs sm:text-sm text-rose-700 mt-0.5 block">0.134 · 15.0°</span>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2 text-center pt-1">
+                <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                    <span class="text-[10px] text-blue-800 block font-semibold">Cinética K = ½mv²</span>
+                    <span id="hud-ke" class="mono font-bold text-sm text-slate-900 mt-0.5 block">0.000 J</span>
+                </div>
+                <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                    <span class="text-[10px] text-teal-700 block font-semibold">Potencial U = mgh</span>
+                    <span id="hud-pe" class="mono font-bold text-sm text-slate-900 mt-0.5 block">1.599 J</span>
+                </div>
+                <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
+                    <span class="text-[10px] text-indigo-800 block font-semibold">Mecánica E = K + U</span>
+                    <span id="hud-te" class="mono font-bold text-sm text-slate-900 mt-0.5 block">1.599 J</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- 5. Ecuaciones Paramétricas Activas y Exportación CSV -->
+        <div class="card-box rounded-2xl p-4">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <span class="text-xs uppercase tracking-wider text-blue-900 font-bold">Ecuación Paramétrica del Tramo Actual</span>
+                <div class="flex items-center gap-2">
+                    <button id="btn-equations" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium border border-slate-300 transition cursor-pointer">
+                        Ver todos los tramos
+                    </button>
+                    <button id="btn-export-csv" class="px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition cursor-pointer shadow-sm">
+                        Exportar CSV
+                    </button>
+                </div>
+            </div>
+            <div class="bg-slate-50 rounded-xl p-3 border border-slate-300 space-y-1.5">
+                <div id="hud-eq-s" class="mono text-xs text-blue-950 font-semibold break-words">
+                    s(t) = 0.6354·t²
+                </div>
+                <div id="hud-eq-xyz" class="mono text-xs text-slate-700 break-words">
+                    X = s·cos(15°) | Y = 0.5432 - s·sin(15°) | Z = 0
+                </div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Modal de Ecuaciones Matemáticas Completas -->
+    <div id="equations-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+        <div class="bg-white rounded-2xl max-w-2xl w-full max-h-[85vh] overflow-y-auto p-5 border border-slate-300 shadow-xl">
+            <div class="flex items-center justify-between border-b border-slate-200 pb-3 mb-3">
+                <div>
+                    <h2 class="text-base font-bold text-slate-900">Modelo Matemático Paramétrico por Tramos</h2>
+                    <p class="text-xs text-slate-500">Trayectoria longitudinal s(t) y mapeo cartesiano espacial (X(s), Y(s), Z(s)) en metros</p>
+                </div>
+                <button id="btn-close-modal" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-medium text-slate-700 border border-slate-300 cursor-pointer">Cerrar</button>
+            </div>
+            <div id="modal-equations-body" class="space-y-3 text-xs mono text-slate-800"></div>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * =========================================================================
+         * SIMULACIÓN 3D A ESCALA REAL DEL CIRCUITO DE FÍSICA EXPERIMENTAL
+         * Sistema de Coordenadas Cartesianas (en metros, visualizado 1 u = 1 cm):
+         *   Origen (0, 0, 0): Proyección en el piso del punto de partida P0.
+         *   +X: Avance horizontal inicial (Rampa 1).
+         *   +Y: Altura vertical sobre el piso (Y = 0 m en el suelo).
+         *   +Z: Desplazamiento lateral horizontal hacia el fondo.
+         * =========================================================================
+         */
+
+        const GRAVITY = 9.81; // m/s^2
+        const CART_BASE_MASS = 0.250; // kg (250 g del vehículo)
+
+        // Parámetros cinemáticos exactos por tramo (en metros y segundos)
+        const PHYSICS_DATA = {
+            exp: {
+                label: 'Experimental',
+                sections: [
+                    {
+                        id: 'T1', name: 'T1: Primer rampa (15°)',
+                        t0: 0.0000, t1: 1.3800, s0: 0.0000, L: 1.2100,
+                        v0: 0.0000, vf: 1.7536, a: 1.2708, mu: 0.134, angle: 15.00,
+                        eqS: 's(t) = 0.6354·t²',
+                        eqXYZ: 'X = s·cos(15°) | Y = 0.5432 - s·sin(15°) | Z = 0'
+                    },
+                    {
+                        id: 'T2', name: 'T2: Curva helicoidal 180°',
+                        t0: 1.3800, t1: 2.2300, s0: 1.2100, L: 0.7154,
+                        v0: 1.7536, vf: 0.5193, a: -1.4521, mu: 0.308, angle: 8.85,
+                        eqS: 's(t) = 1.210 + 1.7536·(t-1.38) - 0.7261·(t-1.38)²',
+                        eqXYZ: 'X = 1.1688 + 0.225·sin(φ₂) | Y = 0.23 - 0.11·(φ₂/π) | Z = 0.225·(1-cos(φ₂))'
+                    },
+                    {
+                        id: 'T3', name: 'T3: Segunda rampa (6.89°)',
+                        t0: 2.2300, t1: 3.0300, s0: 1.9254, L: 0.3750,
+                        v0: 0.5193, vf: 0.4182, a: -0.1264, mu: 0.134, angle: 6.89,
+                        eqS: 's(t) = 1.9254 + 0.5193·(t-2.23) - 0.0632·(t-2.23)²',
+                        eqXYZ: 'X = 1.1688 - s₃·cos(6.892°) | Y = 0.12 - s₃·sin(6.892°) | Z = 0.4500'
+                    },
+                    {
+                        id: 'T4', name: 'T4: Curva helicoidal 90°',
+                        t0: 3.0300, t1: 4.3433, s0: 2.3004, L: 0.4617,
+                        v0: 0.4182, vf: 0.2848, a: -0.1016, mu: 0.175, angle: 9.35,
+                        eqS: 's(t) = 2.3004 + 0.4182·(t-3.03) - 0.0508·(t-3.03)²',
+                        eqXYZ: 'X = 0.7965 - 0.29·sin(φ₄) | Y = 0.075·(1 - 2φ₄/π) | Z = 0.74 - 0.29·cos(φ₄)'
+                    },
+                    {
+                        id: 'T5', name: 'T5: Frenado en piso plano',
+                        t0: 4.3433, t1: 4.6733, s0: 2.7621, L: 0.0470,
+                        v0: 0.2848, vf: 0.0000, a: -0.8630, mu: 0.088, angle: 0.00,
+                        eqS: 's(t) = 2.7620 + 0.2848·(t-4.3433) - 0.4315·(t-4.3433)²',
+                        eqXYZ: 'X = 0.5065 m | Y = 0.0000 m | Z = 0.7400 + (s - 2.7620)'
+                    }
+                ]
+            },
+            teo: {
+                label: 'Teórico',
+                sections: [
+                    {
+                        id: 'T1', name: 'T1: Primer rampa (15°)',
+                        t0: 0.0000, t1: 1.3500, s0: 0.0000, L: 1.2100,
+                        v0: 0.0000, vf: 1.7926, a: 1.3279, mu: 0.128, angle: 15.00,
+                        eqS: 's(t) = 0.6639·t²',
+                        eqXYZ: 'X = s·cos(15°) | Y = 0.5432 - s·sin(15°) | Z = 0'
+                    },
+                    {
+                        id: 'T2', name: 'T2: Curva helicoidal 180°',
+                        t0: 1.3500, t1: 2.0775, s0: 1.2100, L: 0.7154,
+                        v0: 1.7926, vf: 0.7100, a: -1.4881, mu: 0.285, angle: 8.85,
+                        eqS: 's(t) = 1.210 + 1.7926·(t-1.35) - 0.7440·(t-1.35)²',
+                        eqXYZ: 'X = 1.1688 + 0.225·sin(φ₂) | Y = 0.23 - 0.11·(φ₂/π) | Z = 0.225·(1-cos(φ₂))'
+                    },
+                    {
+                        id: 'T3', name: 'T3: Segunda rampa (6.89°)',
+                        t0: 2.0775, t1: 2.6175, s0: 1.9254, L: 0.3750,
+                        v0: 0.7100, vf: 0.6789, a: -0.0576, mu: 0.127, angle: 6.89,
+                        eqS: 's(t) = 1.9254 + 0.7100·(t-2.0775) - 0.0288·(t-2.0775)²',
+                        eqXYZ: 'X = 1.1688 - s₃·cos(6.892°) | Y = 0.12 - s₃·sin(6.892°) | Z = 0.4500'
+                    },
+                    {
+                        id: 'T4', name: 'T4: Curva helicoidal 90°',
+                        t0: 2.6175, t1: 3.4675, s0: 2.3004, L: 0.4617,
+                        v0: 0.6789, vf: 0.4074, a: -0.3194, mu: 0.198, angle: 9.35,
+                        eqS: 's(t) = 2.3004 + 0.6789·(t-2.6175) - 0.1597·(t-2.6175)²',
+                        eqXYZ: 'X = 0.7965 - 0.29·sin(φ₄) | Y = 0.075·(1 - 2φ₄/π) | Z = 0.74 - 0.29·cos(φ₄)'
+                    },
+                    {
+                        id: 'T5', name: 'T5: Frenado en piso plano',
+                        t0: 3.4675, t1: 3.7945, s0: 2.7621, L: 0.0666,
+                        v0: 0.4074, vf: 0.0000, a: -1.2458, mu: 0.127, angle: 0.00,
+                        eqS: 's(t) = 2.7620 + 0.4074·(t-3.4675) - 0.6229·(t-3.4675)²',
+                        eqXYZ: 'X = 0.5065 m | Y = 0.0000 m | Z = 0.7400 + (s - 2.7620)'
+                    }
+                ]
+            }
+        };
+
+        // Estado global de la simulación
+        const state = {
+            mode: 'exp',          // 'exp' | 'teo'
+            loadGrams: 50,        // 50 | 250
+            playing: false,
+            simTime: 0,
+            playbackSpeed: 1.0,
+            cameraMode: 'iso',    // 'iso' | 'top' | 'side' | 'follow'
+            showLabels: true
+        };
+
+        // Variables de Three.js
+        let scene, camera, renderer;
+        let cartGroup, cartLoadMesh, wheels = [];
+        let trackGroup, markersGroup, trailLine;
+        let projectedMarkers = [];
+
+        // Control orbital centrado alrededor del circuito (en cm: X~65, Y~18, Z~35)
+        const orbit = {
+            target: new THREE.Vector3(65, 18, 35),
+            radius: 195,
+            theta: 0.72,
+            phi: 1.06,
+            isDragging: false,
+            isPanning: false,
+            prevX: 0,
+            prevY: 0,
+            pinchDist: 0
+        };
+
+        /**
+         * Mapeo matemático exacto: dada la distancia longitudinal s (en metros),
+         * devuelve las coordenadas cartesianas espaciales (X, Y, Z) en metros
+         * y el vector tangente unitario en el espacio 3D.
+         */
+        function mapLongitudinalToCartesian(s) {
+            const ang1 = THREE.MathUtils.degToRad(15.0);
+            const ang3 = THREE.MathUtils.degToRad(6.892);
+
+            const L1 = 1.2100;
+            const L2 = 0.7154;
+            const L3 = 0.3750;
+            const L4 = 0.4617;
+
+            const sEnd1 = L1;                   // 1.2100 m
+            const sEnd2 = sEnd1 + L2;           // 1.9254 m
+            const sEnd3 = sEnd2 + L3;           // 2.3004 m
+            const sEnd4 = sEnd3 + L4;           // 2.7621 m
+
+            let X = 0, Y = 0, Z = 0;
+            const tangent = new THREE.Vector3();
+
+            if (s <= sEnd1) {
+                // T1: Rampa 1
+                const u = Math.max(0, s);
+                X = u * Math.cos(ang1);
+                Y = 0.5432 - u * Math.sin(ang1);
+                Z = 0.0;
+                tangent.set(Math.cos(ang1), -Math.sin(ang1), 0).normalize();
+            } else if (s <= sEnd2) {
+                // T2: Curva helicoidal 180° (r2 = 0.225 m, centro Xc2 = 1.1688 m, Zc2 = 0.225 m)
+                const phi2 = Math.PI * ((s - sEnd1) / L2);
+                const r2 = 0.225;
+                X = 1.1688 + r2 * Math.sin(phi2);
+                Y = 0.2300 - 0.1100 * (phi2 / Math.PI);
+                Z = r2 * (1 - Math.cos(phi2));
+
+                tangent.set(
+                    r2 * Math.cos(phi2) * Math.PI,
+                    -0.1100,
+                    r2 * Math.sin(phi2) * Math.PI
+                ).normalize();
+            } else if (s <= sEnd3) {
+                // T3: Segunda rampa recta hacia -X
+                const s3 = s - sEnd2;
+                X = 1.1688 - s3 * Math.cos(ang3);
+                Y = 0.1200 - s3 * Math.sin(ang3);
+                Z = 0.4500;
+                tangent.set(-Math.cos(ang3), -Math.sin(ang3), 0).normalize();
+            } else if (s <= sEnd4) {
+                // T4: Curva helicoidal 90° hacia +Z (r4 = 0.290 m, centro Xc4 = 0.7965 m, Zc4 = 0.7400 m)
+                const phi4 = (Math.PI / 2) * ((s - sEnd3) / L4);
+                const r4 = 0.290;
+                X = 0.7965 - r4 * Math.sin(phi4);
+                Y = 0.0750 - 0.0750 * (phi4 / (Math.PI / 2));
+                Z = 0.7400 - r4 * Math.cos(phi4);
+
+                tangent.set(
+                    -r4 * Math.cos(phi4) * (Math.PI / 2),
+                    -0.0750,
+                    r4 * Math.sin(phi4) * (Math.PI / 2)
+                ).normalize();
+            } else {
+                // T5: Frenado en línea recta sobre el piso plano hacia +Z
+                const s5 = s - sEnd4;
+                X = 0.5065;
+                Y = 0.0000;
+                Z = 0.7400 + s5;
+                tangent.set(0, 0, 1);
+            }
+
+            return { X, Y, Z, tangent };
+        }
+
+        /**
+         * Evalúa el modelo matemático completo en el instante t (segundos)
+         */
+        function evaluateModelAtTime(t, mode) {
+            const sections = PHYSICS_DATA[mode].sections;
+            const maxT = sections[sections.length - 1].t1;
+            const clampedT = THREE.MathUtils.clamp(t, 0, maxT);
+
+            let secIdx = sections.length - 1;
+            for (let i = 0; i < sections.length; i++) {
+                if (clampedT <= sections[i].t1 || i === sections.length - 1) {
+                    secIdx = i;
+                    break;
+                }
+            }
+
+            const sec = sections[secIdx];
+            const dt = Math.max(0, clampedT - sec.t0);
+
+            // s(t) = s0 + v0*dt + 0.5*a*dt^2
+            let s = sec.s0 + sec.v0 * dt + 0.5 * sec.a * dt * dt;
+            s = THREE.MathUtils.clamp(s, sec.s0, sec.s0 + sec.L);
+
+            // v(t) = v0 + a*dt
+            const v = Math.max(0, sec.v0 + sec.a * dt);
+
+            // Coordenadas cartesianas (X, Y, Z) en metros
+            const { X, Y, Z, tangent } = mapLongitudinalToCartesian(s);
+
+            return {
+                t: clampedT,
+                maxT,
+                secIdx,
+                sec,
+                s,
+                v,
+                a: sec.a,
+                X,
+                Y,
+                Z,
+                tangent
+            };
+        }
+
+        /**
+         * Puntos clave del circuito en coordenadas de escena (cm) para generar las mallas 3D
+         */
+        function getKeyPointsCm() {
+            const p0 = mapLongitudinalToCartesian(0);
+            const p1 = mapLongitudinalToCartesian(1.2100);
+            const p2 = mapLongitudinalToCartesian(1.9254);
+            const p3 = mapLongitudinalToCartesian(2.3004);
+            const p4 = mapLongitudinalToCartesian(2.7621);
+            const p5_exp = mapLongitudinalToCartesian(2.7621 + 0.0470);
+            const p5_teo = mapLongitudinalToCartesian(2.7621 + 0.0666);
+
+            return {
+                P0: new THREE.Vector3(p0.X * 100, p0.Y * 100, p0.Z * 100),
+                P1: new THREE.Vector3(p1.X * 100, p1.Y * 100, p1.Z * 100),
+                P2: new THREE.Vector3(p2.X * 100, p2.Y * 100, p2.Z * 100),
+                P3: new THREE.Vector3(p3.X * 100, p3.Y * 100, p3.Z * 100),
+                P4: new THREE.Vector3(p4.X * 100, p4.Y * 100, p4.Z * 100),
+                P5_exp: new THREE.Vector3(p5_exp.X * 100, 0, p5_exp.Z * 100),
+                P5_teo: new THREE.Vector3(p5_teo.X * 100, 0, p5_teo.Z * 100)
+            };
+        }
+
+        const geomCm = getKeyPointsCm();
+
+        /**
+         * Inicializa la escena, luces, ejes cartesianos (X, Y, Z), pistas 3D y carrito
+         */
+        function initScene() {
+            const container = document.getElementById('canvas-container');
+            const width = Math.max(container.clientWidth, 1);
+            const height = Math.max(container.clientHeight, 1);
+
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0xf1f5f9);
+            scene.fog = new THREE.FogExp2(0xf1f5f9, 0.0009);
+
+            camera = new THREE.PerspectiveCamera(45, width / height, 1, 1500);
+            updateOrbitCamera();
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(width, height);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(renderer.domElement);
+
+            // ResizeObserver para ajustar dinámicamente el visor izquierdo 50%
+            if (typeof ResizeObserver !== 'undefined') {
+                const resizeObserver = new ResizeObserver(() => resizeViewport());
+                resizeObserver.observe(container);
+            }
+
+            // Iluminación de estudio claro
+            const hemiLight = new THREE.HemisphereLight(0xffffff, 0xcbd5e1, 0.95);
+            hemiLight.position.set(0, 200, 0);
+            scene.add(hemiLight);
+
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.85);
+            dirLight.position.set(120, 190, 120);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 2048;
+            dirLight.shadow.mapSize.height = 2048;
+            dirLight.shadow.camera.near = 20;
+            dirLight.shadow.camera.far = 500;
+            const d = 160;
+            dirLight.shadow.camera.left = -d;
+            dirLight.shadow.camera.right = d;
+            dirLight.shadow.camera.top = d;
+            dirLight.shadow.camera.bottom = -d;
+            dirLight.shadow.bias = -0.0005;
+            scene.add(dirLight);
+
+            buildFloorAndAxes();
+            buildCircuitGeometry();
+            buildSuitcaseRamp();
+            buildCartModel();
+            buildSectionMarkers();
+            populateEquationsModal();
+
+            setupEventListeners();
+            updateSimulation(0);
+        }
+
+        /**
+         * Crea el plano del suelo y los ejes cartesianos de referencia en el origen (0,0,0)
+         */
+        function buildFloorAndAxes() {
+            const floorGeo = new THREE.PlaneGeometry(500, 500);
+            const floorMat = new THREE.MeshStandardMaterial({
+                color: 0xf8fafc,
+                roughness: 0.9,
+                metalness: 0.02
+            });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            floor.position.set(60, -0.05, 40);
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // Cuadrícula arquitectónica de 10 cm en gris suave
+            const gridSub = new THREE.GridHelper(360, 36, 0xcbd5e1, 0xe2e8f0);
+            gridSub.position.set(60, 0.01, 40);
+            scene.add(gridSub);
+
+            // Ejes cartesianos en el origen matemático (0, 0, 0) debajo de P0
+            const origin = new THREE.Vector3(0, 0.2, 0);
+            const arrowX = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), origin, 35, 0xbe123c, 5, 3);
+            const arrowY = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), origin, 62, 0x0f766e, 5, 3);
+            const arrowZ = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), origin, 35, 0x1d4ed8, 5, 3);
+            scene.add(arrowX, arrowY, arrowZ);
+        }
+
+        /**
+         * Genera una canaleta en U siguiendo exactamente la ecuación paramétrica mapLongitudinalToCartesian
+         */
+        function createParametricChannel(sStart, sEnd, steps, widthStart, widthEnd, trackMat, wallMat, wallHeight = 3.2) {
+            const points = [];
+            const widths = [];
+            for (let i = 0; i <= steps; i++) {
+                const u = i / steps;
+                const s = THREE.MathUtils.lerp(sStart, sEnd, u);
+                const pt = mapLongitudinalToCartesian(s);
+                points.push(new THREE.Vector3(pt.X * 100, pt.Y * 100, pt.Z * 100));
+                widths.push(THREE.MathUtils.lerp(widthStart, widthEnd, u));
+            }
+
+            const group = new THREE.Group();
+            const basePositions = [];
+            const baseIndices = [];
+            const wallPositions = [];
+            const wallIndices = [];
+
+            for (let i = 0; i < points.length; i++) {
+                const p = points[i];
+                const halfW = widths[i] * 0.5;
+
+                const tang = new THREE.Vector3();
+                if (i < points.length - 1) tang.subVectors(points[i + 1], p);
+                else tang.subVectors(p, points[i - 1]);
+                tang.y = 0;
+                if (tang.lengthSq() < 1e-6) tang.set(0, 0, 1);
+                tang.normalize();
+
+                const right = new THREE.Vector3(-tang.z, 0, tang.x);
+                const leftEdge = p.clone().addScaledVector(right, -halfW);
+                const rightEdge = p.clone().addScaledVector(right, halfW);
+
+                basePositions.push(leftEdge.x, leftEdge.y, leftEdge.z, rightEdge.x, rightEdge.y, rightEdge.z);
+                wallPositions.push(
+                    leftEdge.x, leftEdge.y, leftEdge.z,
+                    leftEdge.x, leftEdge.y + wallHeight, leftEdge.z,
+                    rightEdge.x, rightEdge.y, rightEdge.z,
+                    rightEdge.x, rightEdge.y + wallHeight, rightEdge.z
+                );
+
+                if (i < points.length - 1) {
+                    const b = i * 2;
+                    baseIndices.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+                    const w = i * 4;
+                    wallIndices.push(w, w + 4, w + 1, w + 1, w + 4, w + 5, w + 2, w + 3, w + 6, w + 3, w + 7, w + 6);
+                }
+            }
+
+            const baseGeo = new THREE.BufferGeometry();
+            baseGeo.setAttribute('position', new THREE.Float32BufferAttribute(basePositions, 3));
+            baseGeo.setIndex(baseIndices);
+            baseGeo.computeVertexNormals();
+            const baseMesh = new THREE.Mesh(baseGeo, trackMat);
+            baseMesh.receiveShadow = true;
+            baseMesh.castShadow = true;
+            group.add(baseMesh);
+
+            const wallGeo = new THREE.BufferGeometry();
+            wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPositions, 3));
+            wallGeo.setIndex(wallIndices);
+            wallGeo.computeVertexNormals();
+            group.add(new THREE.Mesh(wallGeo, wallMat));
+
+            // Línea central de trayectoria teórica/geométrica
+            const lineGeo = new THREE.BufferGeometry().setFromPoints(
+                points.map(pt => new THREE.Vector3(pt.x, pt.y + 0.08, pt.z))
+            );
+            const lineMat = new THREE.LineBasicMaterial({ color: 0x475569, transparent: true, opacity: 0.55 });
+            group.add(new THREE.Line(lineGeo, lineMat));
+
+            return group;
+        }
+
+        /**
+         * Construye los 5 tramos exactos del circuito y sus columnas de soporte
+         */
+        function buildCircuitGeometry() {
+            trackGroup = new THREE.Group();
+
+            // Acabado natural tipo MDF / madera clara y curvas en tono roble suave
+            const trackMat = new THREE.MeshStandardMaterial({ color: 0xd6b88d, roughness: 0.65, metalness: 0.05, side: THREE.DoubleSide });
+            const curveMat = new THREE.MeshStandardMaterial({ color: 0xc8a472, roughness: 0.6, metalness: 0.08, side: THREE.DoubleSide });
+            const wallMat = new THREE.MeshPhysicalMaterial({ color: 0x334155, transparent: true, opacity: 0.32, roughness: 0.25, side: THREE.DoubleSide, depthWrite: false });
+
+            // T1: [0, 1.2100]
+            trackGroup.add(createParametricChannel(0, 1.2100, 24, 11.0, 11.0, trackMat, wallMat));
+            // T2: [1.2100, 1.9254]
+            trackGroup.add(createParametricChannel(1.2100, 1.9254, 48, 11.0, 11.0, curveMat, wallMat));
+            // T3: [1.9254, 2.3004]
+            trackGroup.add(createParametricChannel(1.9254, 2.3004, 16, 11.0, 15.0, trackMat, wallMat));
+            // T4: [2.3004, 2.7621]
+            trackGroup.add(createParametricChannel(2.3004, 2.7621, 36, 15.0, 15.0, curveMat, wallMat));
+
+            // T5: Zona de frenado en el piso plano
+            const brakeZoneGeo = new THREE.PlaneGeometry(16, 22);
+            const brakeZoneMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.85, side: THREE.DoubleSide });
+            const brakeZone = new THREE.Mesh(brakeZoneGeo, brakeZoneMat);
+            brakeZone.rotation.x = -Math.PI / 2;
+            brakeZone.position.set(geomCm.P4.x, 0.03, geomCm.P4.z + 11);
+            brakeZone.receiveShadow = true;
+            trackGroup.add(brakeZone);
+
+            // Regla graduada en cm sobre el piso para T5
+            for (let cm = 0; cm <= 12; cm++) {
+                const tickGeo = new THREE.PlaneGeometry(cm % 5 === 0 ? 5.5 : 2.8, 0.22);
+                const tickMat = new THREE.MeshBasicMaterial({
+                    color: cm === 5 ? 0xb45309 : (cm === 7 ? 0x1d4ed8 : 0x64748b)
+                });
+                const tick = new THREE.Mesh(tickGeo, tickMat);
+                tick.rotation.x = -Math.PI / 2;
+                tick.position.set(geomCm.P4.x + 8.5, 0.05, geomCm.P4.z + cm);
+                trackGroup.add(tick);
+            }
+
+            // Columnas de soporte estructural en acero cepillado claro
+            const pillarMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.45, metalness: 0.4 });
+            const sSupports = [0.0, 0.605, 1.2100, 1.5677, 1.9254, 2.3004];
+            sSupports.forEach(sVal => {
+                const pt = mapLongitudinalToCartesian(sVal);
+                const hCm = pt.Y * 100;
+                if (hCm > 0.5) {
+                    const col = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.2, hCm, 12), pillarMat);
+                    col.position.set(pt.X * 100, hCm / 2, pt.Z * 100);
+                    col.castShadow = true;
+                    col.receiveShadow = true;
+                    trackGroup.add(col);
+
+                    const base = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.5, 0.5, 16), pillarMat);
+                    base.position.set(pt.X * 100, 0.25, pt.Z * 100);
+                    trackGroup.add(base);
+                }
+            });
+
+            // Estela dinámica recorrida por el carrito en azul cobalto intenso
+            const trailGeo = new THREE.BufferGeometry();
+            const trailMat = new THREE.LineBasicMaterial({ color: 0x1d4ed8, linewidth: 2 });
+            trailLine = new THREE.Line(trailGeo, trailMat);
+            trackGroup.add(trailLine);
+
+            scene.add(trackGroup);
+        }
+
+        /**
+         * Rampa de la maleta (T0: 40 cm a 33°) ubicada de referencia a un costado
+         */
+        function buildSuitcaseRamp() {
+            const L0 = 40.0;
+            const ang0 = THREE.MathUtils.degToRad(33.0);
+            const dx0 = L0 * Math.cos(ang0);
+            const dy0 = L0 * Math.sin(ang0);
+
+            const startPt = new THREE.Vector3(-42, dy0, 35);
+            const endPt = new THREE.Vector3(startPt.x + dx0, 0, startPt.z);
+
+            const dir = new THREE.Vector3().subVectors(endPt, startPt);
+            const len = dir.length();
+            const mid = new THREE.Vector3().addVectors(startPt, endPt).multiplyScalar(0.5);
+
+            const rampGeo = new THREE.BoxGeometry(len, 0.6, 13.0);
+            const rampMat = new THREE.MeshStandardMaterial({ color: 0xd6b88d, roughness: 0.65 });
+            const ramp = new THREE.Mesh(rampGeo, rampMat);
+            ramp.position.copy(mid);
+            ramp.rotation.z = -ang0;
+            ramp.castShadow = true;
+            ramp.receiveShadow = true;
+            scene.add(ramp);
+
+            const col = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.3, dy0, 12), new THREE.MeshStandardMaterial({ color: 0x94a3b8 }));
+            col.position.set(startPt.x, dy0 / 2, startPt.z);
+            scene.add(col);
+
+            const box = new THREE.Mesh(new THREE.BoxGeometry(7.5, 3.8, 7.5), new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.5 }));
+            box.position.set(startPt.x + 4 * Math.cos(ang0), dy0 - 4 * Math.sin(ang0) + 2.1, startPt.z);
+            box.rotation.z = -ang0;
+            scene.add(box);
+
+            geomCm.P_maleta = startPt;
+        }
+
+        /**
+         * Modelo 3D del carrito experimental (250 g) + masa desmontable (50 g / 250 g)
+         */
+        function buildCartModel() {
+            cartGroup = new THREE.Group();
+
+            const chassis = new THREE.Mesh(
+                new THREE.BoxGeometry(19.0, 1.8, 8.6),
+                new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.35, metalness: 0.35 })
+            );
+            chassis.position.y = 2.0;
+            chassis.castShadow = true;
+            cartGroup.add(chassis);
+
+            const nose = new THREE.Mesh(
+                new THREE.BoxGeometry(3.0, 1.4, 7.6),
+                new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.3 })
+            );
+            nose.position.set(9.5, 1.8, 0);
+            cartGroup.add(nose);
+
+            const wheelGeo = new THREE.CylinderGeometry(1.3, 1.3, 1.1, 20);
+            wheelGeo.rotateX(Math.PI / 2);
+            const tireMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
+            const rimGeo = new THREE.CylinderGeometry(0.65, 0.65, 1.15, 12);
+            rimGeo.rotateX(Math.PI / 2);
+            const rimMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, metalness: 0.6, roughness: 0.25 });
+
+            wheels = [];
+            [[6.2, 1.3, 4.4], [6.2, 1.3, -4.4], [-6.2, 1.3, 4.4], [-6.2, 1.3, -4.4]].forEach(([wx, wy, wz]) => {
+                const wGroup = new THREE.Group();
+                wGroup.position.set(wx, wy, wz);
+                wGroup.add(new THREE.Mesh(wheelGeo, tireMat), new THREE.Mesh(rimGeo, rimMat));
+                cartGroup.add(wGroup);
+                wheels.push(wGroup);
+            });
+
+            cartLoadMesh = new THREE.Mesh(
+                new THREE.BoxGeometry(7.5, 1.8, 6.2),
+                new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.35, metalness: 0.25 })
+            );
+            cartLoadMesh.position.set(-1.5, 3.8, 0);
+            cartLoadMesh.castShadow = true;
+            cartGroup.add(cartLoadMesh);
+
+            scene.add(cartGroup);
+        }
+
+        /**
+         * Marcadores visuales en los puntos clave con sus coordenadas cartesianas (X, Y, Z)
+         */
+        function buildSectionMarkers() {
+            markersGroup = new THREE.Group();
+            const labelsLayer = document.getElementById('labels-layer');
+            labelsLayer.innerHTML = '';
+            projectedMarkers = [];
+
+            const pointsDef = [
+                { title: 'Origen (0, 0, 0)', desc: 'Ejes +X (rojo), +Y (verde), +Z (azul)', pos: new THREE.Vector3(0, 0, 0), color: '#be123c' },
+                { title: 'P0 · Inicio T1', desc: '(0.00, 0.543, 0.00) m', pos: geomCm.P0, color: '#1e3a8a' },
+                { title: 'P1 · Fin T1 / Curva 180°', desc: '(1.169, 0.230, 0.000) m', pos: geomCm.P1, color: '#b45309' },
+                { title: 'P2 · Fin Curva 180° / T3', desc: '(1.169, 0.120, 0.450) m', pos: geomCm.P2, color: '#b45309' },
+                { title: 'P3 · Fin T3 / Curva 90°', desc: '(0.797, 0.075, 0.450) m', pos: geomCm.P3, color: '#b45309' },
+                { title: 'P4 · Fin Curva 90° / Piso', desc: '(0.507, 0.000, 0.740) m', pos: geomCm.P4, color: '#0f766e' },
+                { title: 'T0 · Rampa Maleta (Aislada)', desc: 'L = 0.40 m · 33° · h = 0.218 m', pos: geomCm.P_maleta, color: '#b45309' }
+            ];
+
+            pointsDef.forEach(item => {
+                const dot = new THREE.Mesh(
+                    new THREE.SphereGeometry(1.0, 16, 16),
+                    new THREE.MeshBasicMaterial({ color: item.color })
+                );
+                dot.position.set(item.pos.x, item.pos.y + 3.4, item.pos.z);
+                markersGroup.add(dot);
+
+                const el = document.createElement('div');
+                el.className = 'marker-label';
+                el.innerHTML = `
+                    <div class="px-2 py-1 rounded-md bg-white/95 border border-slate-400 shadow-sm text-left whitespace-nowrap">
+                        <div class="text-[10px] font-bold leading-tight" style="color:${item.color}">${item.title}</div>
+                        <div class="text-[9px] text-slate-700 mono leading-tight">${item.desc}</div>
+                    </div>
+                    <div class="w-0.5 h-3 mx-auto bg-slate-500/75"></div>
+                `;
+                labelsLayer.appendChild(el);
+
+                projectedMarkers.push({
+                    worldPos: new THREE.Vector3(item.pos.x, item.pos.y + 4.0, item.pos.z),
+                    element: el
+                });
+            });
+
+            scene.add(markersGroup);
+        }
+
+        /**
+         * Actualiza la simulación 3D, la estela recorrida y toda la telemetría cartesiana
+         */
+        function updateSimulation(t) {
+            const res = evaluateModelAtTime(t, state.mode);
+            state.simTime = res.t;
+
+            // Posicionar carrito en la escena 3D (escala 1 u = 1 cm)
+            const posCm = new THREE.Vector3(res.X * 100, res.Y * 100, res.Z * 100);
+            cartGroup.position.copy(posCm);
+
+            // Orientar el eje local +X del carrito siguiendo el vector tangente 3D
+            const up = new THREE.Vector3(0, 1, 0);
+            const zAxis = new THREE.Vector3().crossVectors(res.tangent, up).normalize();
+            const yAxis = new THREE.Vector3().crossVectors(zAxis, res.tangent).normalize();
+            const rotMatrix = new THREE.Matrix4().makeBasis(res.tangent, yAxis, zAxis);
+            cartGroup.quaternion.setFromRotationMatrix(rotMatrix);
+
+            // Girar ruedas
+            const wheelAngle = -(res.s * 100) / 1.3;
+            wheels.forEach(w => { w.rotation.z = wheelAngle; });
+
+            // Actualizar estela de trayectoria recorrida hasta s(t)
+            const trailPts = [];
+            const trailSteps = 60;
+            for (let i = 0; i <= trailSteps; i++) {
+                const sSample = (res.s * i) / trailSteps;
+                const pSample = mapLongitudinalToCartesian(sSample);
+                trailPts.push(new THREE.Vector3(pSample.X * 100, pSample.Y * 100 + 0.35, pSample.Z * 100));
+            }
+            trailLine.geometry.dispose();
+            trailLine.geometry = new THREE.BufferGeometry().setFromPoints(trailPts);
+
+            // Cámara subjetiva si está activada
+            if (state.cameraMode === 'follow') {
+                const camOffset = res.tangent.clone().multiplyScalar(-38).add(new THREE.Vector3(0, 18, 0));
+                const desiredCamPos = posCm.clone().add(camOffset);
+                camera.position.lerp(desiredCamPos, 0.15);
+                const lookTarget = posCm.clone().add(res.tangent.clone().multiplyScalar(15)).add(new THREE.Vector3(0, 3, 0));
+                camera.lookAt(lookTarget);
+            }
+
+            // Energías mecánicas (en Joules)
+            const totalMassKg = CART_BASE_MASS + (state.loadGrams / 1000.0);
+            const ke = 0.5 * totalMassKg * res.v * res.v;
+            const pe = totalMassKg * GRAVITY * res.Y;
+            const te = ke + pe;
+
+            // Actualizar Slider y HUD
+            const slider = document.getElementById('time-slider');
+            slider.max = res.maxT.toFixed(4);
+            slider.value = res.t.toFixed(4);
+
+            document.getElementById('hud-section-name').textContent = res.sec.name;
+            document.getElementById('hud-time').innerHTML = `${res.t.toFixed(3)} s <span class="text-xs font-normal text-slate-400">/ ${res.maxT.toFixed(3)} s</span>`;
+
+            // Coordenadas Cartesianas (X, Y, Z) en m y cm
+            document.getElementById('hud-coord-x-m').textContent = `${res.X.toFixed(4)} m`;
+            document.getElementById('hud-coord-x-cm').textContent = `${(res.X * 100).toFixed(2)} cm`;
+            document.getElementById('hud-coord-y-m').textContent = `${res.Y.toFixed(4)} m`;
+            document.getElementById('hud-coord-y-cm').textContent = `${(res.Y * 100).toFixed(2)} cm`;
+            document.getElementById('hud-coord-z-m').textContent = `${res.Z.toFixed(4)} m`;
+            document.getElementById('hud-coord-z-cm').textContent = `${(res.Z * 100).toFixed(2)} cm`;
+
+            // Cinemática longitudinal
+            document.getElementById('hud-pos').textContent = `${res.s.toFixed(4)} m (${(res.s * 100).toFixed(1)} cm)`;
+            document.getElementById('hud-vel').textContent = `${res.v.toFixed(3)} m/s`;
+            document.getElementById('hud-acc').textContent = `${res.a >= 0 ? '+' : ''}${res.a.toFixed(3)} m/s²`;
+            document.getElementById('hud-mu-angle').textContent = `${res.sec.mu.toFixed(3)} · ${res.sec.angle.toFixed(1)}°`;
+
+            // Ecuaciones activas
+            document.getElementById('hud-eq-s').textContent = res.sec.eqS;
+            document.getElementById('hud-eq-xyz').textContent = res.sec.eqXYZ;
+
+            // Energías
+            document.getElementById('hud-ke').textContent = `${ke.toFixed(3)} J`;
+            document.getElementById('hud-pe').textContent = `${pe.toFixed(3)} J`;
+            document.getElementById('hud-te').textContent = `${te.toFixed(3)} J`;
+
+            if (res.t >= res.maxT && state.playing) {
+                setPlaying(false);
+            }
+        }
+
+        /**
+         * Rellena el modal con todas las ecuaciones del modelo matemático por tramos
+         */
+        function populateEquationsModal() {
+            const body = document.getElementById('modal-equations-body');
+            const sections = PHYSICS_DATA[state.mode].sections;
+            body.innerHTML = sections.map(s => `
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div class="text-blue-900 font-bold mb-1">${s.name} — Intervalo t ∈ [${s.t0.toFixed(4)}, ${s.t1.toFixed(4)}] s</div>
+                    <div class="text-amber-800 font-semibold mb-1">• Trayectoria longitudinal: ${s.eqS}</div>
+                    <div class="text-slate-700">• Coordenadas cartesianas: ${s.eqXYZ}</div>
+                </div>
+            `).join('');
+        }
+
+        /**
+         * Exporta una tabla completa de coordenadas (t, Tramo, s, X, Y, Z, v, a, K, U, E) a CSV
+         */
+        function exportTrajectoryCSV() {
+            const sections = PHYSICS_DATA[state.mode].sections;
+            const maxT = sections[sections.length - 1].t1;
+            const totalMassKg = CART_BASE_MASS + (state.loadGrams / 1000.0);
+
+            const rows = [
+                ['Tiempo_s', 'Tramo', 's_m', 'X_m', 'Y_m', 'Z_m', 'X_cm', 'Y_cm', 'Z_cm', 'Velocidad_m_s', 'Aceleracion_m_s2', 'K_J', 'U_J', 'E_J'].join(',')
+            ];
+
+            const dt = 0.02;
+            for (let t = 0; t <= maxT + 1e-6; t += dt) {
+                const res = evaluateModelAtTime(Math.min(t, maxT), state.mode);
+                const ke = 0.5 * totalMassKg * res.v * res.v;
+                const pe = totalMassKg * GRAVITY * res.Y;
+                const te = ke + pe;
+                rows.push([
+                    res.t.toFixed(4),
+                    res.sec.id,
+                    res.s.toFixed(5),
+                    res.X.toFixed(5),
+                    res.Y.toFixed(5),
+                    res.Z.toFixed(5),
+                    (res.X * 100).toFixed(2),
+                    (res.Y * 100).toFixed(2),
+                    (res.Z * 100).toFixed(2),
+                    res.v.toFixed(4),
+                    res.a.toFixed(4),
+                    ke.toFixed(4),
+                    pe.toFixed(4),
+                    te.toFixed(4)
+                ].join(','));
+            }
+
+            const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `coordenadas_circuito_${state.mode}_${250 + state.loadGrams}g.csv`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+
+        function updateOrbitCamera() {
+            if (state.cameraMode === 'follow') return;
+            const sinPhi = Math.sin(orbit.phi);
+            camera.position.x = orbit.target.x + orbit.radius * sinPhi * Math.cos(orbit.theta);
+            camera.position.y = orbit.target.y + orbit.radius * Math.cos(orbit.phi);
+            camera.position.z = orbit.target.z + orbit.radius * sinPhi * Math.sin(orbit.theta);
+            camera.lookAt(orbit.target);
+        }
+
+        function updateProjectedLabels() {
+            const labelsLayer = document.getElementById('labels-layer');
+            const container = document.getElementById('canvas-container');
+            if (!state.showLabels || !container) {
+                labelsLayer.style.display = 'none';
+                return;
+            }
+            labelsLayer.style.display = 'block';
+            const w = container.clientWidth;
+            const h = container.clientHeight;
+
+            projectedMarkers.forEach(m => {
+                const v = m.worldPos.clone().project(camera);
+                if (v.z > 1) {
+                    m.element.style.opacity = '0';
+                } else {
+                    m.element.style.left = `${(v.x * 0.5 + 0.5) * w}px`;
+                    m.element.style.top = `${(-v.y * 0.5 + 0.5) * h}px`;
+                    m.element.style.opacity = '1';
+                }
+            });
+        }
+
+        function resizeViewport() {
+            const container = document.getElementById('canvas-container');
+            if (!container || !camera || !renderer) return;
+            const w = Math.max(container.clientWidth, 1);
+            const h = Math.max(container.clientHeight, 1);
+            camera.aspect = w / h;
+            camera.updateProjectionMatrix();
+            renderer.setSize(w, h);
+        }
+
+        function setPlaying(flag) {
+            const sections = PHYSICS_DATA[state.mode].sections;
+            const totalTime = sections[sections.length - 1].t1;
+            if (flag && state.simTime >= totalTime - 0.001) {
+                state.simTime = 0;
+            }
+            state.playing = flag;
+            document.getElementById('icon-play').classList.toggle('hidden', flag);
+            document.getElementById('icon-pause').classList.toggle('hidden', !flag);
+            document.getElementById('txt-play').textContent = flag ? 'Pausar' : 'Iniciar';
+        }
+
+        function setMode(newMode) {
+            state.mode = newMode;
+            const btnExp = document.getElementById('btn-mode-exp');
+            const btnTeo = document.getElementById('btn-mode-teo');
+            const badge = document.getElementById('hud-badge-mode');
+
+            if (newMode === 'exp') {
+                btnExp.className = 'px-2.5 py-1.5 rounded-lg bg-blue-900 text-white font-semibold text-xs transition cursor-pointer text-center shadow-sm';
+                btnTeo.className = 'px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-white/80 font-medium text-xs transition cursor-pointer text-center';
+                badge.className = 'px-2.5 py-1 rounded-lg text-xs font-bold uppercase bg-blue-50 text-blue-900 border border-blue-200';
+            } else {
+                btnTeo.className = 'px-2.5 py-1.5 rounded-lg bg-slate-800 text-white font-semibold text-xs transition cursor-pointer text-center shadow-sm';
+                btnExp.className = 'px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-white/80 font-medium text-xs transition cursor-pointer text-center';
+                badge.className = 'px-2.5 py-1 rounded-lg text-xs font-bold uppercase bg-slate-100 text-slate-800 border border-slate-300';
+            }
+            updateBadgeText();
+            populateEquationsModal();
+            updateTimelineMarkers();
+            updateSimulation(state.simTime);
+        }
+
+        function updateTimelineMarkers() {
+            const secs = PHYSICS_DATA[state.mode].sections;
+            const container = document.getElementById('timeline-markers');
+            if (!container) return;
+            container.innerHTML = secs.map(s => `<span>${s.id} (${s.t0.toFixed(2)}s)</span>`).join('');
+        }
+
+        function setMass(grams) {
+            state.loadGrams = grams;
+            const btn50 = document.getElementById('btn-mass-50');
+            const btn250 = document.getElementById('btn-mass-250');
+
+            if (grams === 50) {
+                btn50.className = 'px-2.5 py-1.5 rounded-lg bg-teal-700 text-white font-semibold text-xs transition cursor-pointer text-center shadow-sm';
+                btn250.className = 'px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-white/80 font-medium text-xs transition cursor-pointer text-center';
+                cartLoadMesh.scale.set(1, 0.7, 1);
+                cartLoadMesh.position.y = 3.5;
+                cartLoadMesh.material.color.setHex(0x0f766e);
+            } else {
+                btn250.className = 'px-2.5 py-1.5 rounded-lg bg-amber-700 text-white font-semibold text-xs transition cursor-pointer text-center shadow-sm';
+                btn50.className = 'px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-white/80 font-medium text-xs transition cursor-pointer text-center';
+                cartLoadMesh.scale.set(1.25, 1.8, 1.15);
+                cartLoadMesh.position.y = 4.5;
+                cartLoadMesh.material.color.setHex(0xb45309);
+            }
+            updateBadgeText();
+            updateSimulation(state.simTime);
+        }
+
+        function updateBadgeText() {
+            const tot = 250 + state.loadGrams;
+            const mTxt = state.mode === 'exp' ? 'Exp' : 'Teo';
+            document.getElementById('hud-badge-mode').textContent = `${mTxt} · ${tot} g`;
+        }
+
+        function setCameraPreset(preset) {
+            state.cameraMode = preset;
+            document.querySelectorAll('.cam-btn').forEach(b => {
+                const active = b.dataset.cam === preset;
+                b.className = active
+                    ? 'cam-btn px-2.5 py-1.5 rounded-lg bg-blue-900 text-white font-semibold text-xs transition cursor-pointer'
+                    : 'cam-btn px-2.5 py-1.5 rounded-lg text-slate-600 hover:bg-slate-100 text-xs font-medium transition cursor-pointer';
+            });
+
+            if (preset === 'iso') {
+                orbit.target.set(65, 18, 35);
+                orbit.radius = 195;
+                orbit.theta = 0.72;
+                orbit.phi = 1.06;
+                updateOrbitCamera();
+            } else if (preset === 'top') {
+                orbit.target.set(65, 0, 38);
+                orbit.radius = 215;
+                orbit.theta = Math.PI / 2;
+                orbit.phi = 0.03;
+                updateOrbitCamera();
+            } else if (preset === 'side') {
+                orbit.target.set(65, 24, 25);
+                orbit.radius = 190;
+                orbit.theta = Math.PI / 2;
+                orbit.phi = Math.PI / 2 - 0.04;
+                updateOrbitCamera();
+            }
+        }
+
+        function setupEventListeners() {
+            document.getElementById('btn-play').addEventListener('click', () => setPlaying(!state.playing));
+            document.getElementById('btn-reset').addEventListener('click', () => {
+                setPlaying(false);
+                updateSimulation(0);
+            });
+            document.getElementById('btn-step-back').addEventListener('click', () => {
+                setPlaying(false);
+                updateSimulation(state.simTime - 0.05);
+            });
+            document.getElementById('btn-step-fwd').addEventListener('click', () => {
+                setPlaying(false);
+                updateSimulation(state.simTime + 0.05);
+            });
+
+            // Deslizador continuo del tiempo
+            document.getElementById('time-slider').addEventListener('input', (e) => {
+                setPlaying(false);
+                updateSimulation(parseFloat(e.target.value));
+            });
+
+            document.getElementById('btn-mode-exp').addEventListener('click', () => setMode('exp'));
+            document.getElementById('btn-mode-teo').addEventListener('click', () => setMode('teo'));
+            document.getElementById('btn-mass-50').addEventListener('click', () => setMass(50));
+            document.getElementById('btn-mass-250').addEventListener('click', () => setMass(250));
+
+            document.querySelectorAll('.speed-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    state.playbackSpeed = parseFloat(btn.dataset.speed);
+                    document.querySelectorAll('.speed-btn').forEach(b => {
+                        b.className = b === btn
+                            ? 'speed-btn px-2 py-1 rounded-lg bg-slate-800 text-white font-semibold text-xs mono cursor-pointer'
+                            : 'speed-btn px-2 py-1 rounded-lg text-slate-600 hover:bg-white text-xs mono cursor-pointer';
+                    });
+                });
+            });
+
+            document.querySelectorAll('.cam-btn').forEach(btn => {
+                btn.addEventListener('click', () => setCameraPreset(btn.dataset.cam));
+            });
+
+            document.getElementById('btn-reset-cam').addEventListener('click', () => setCameraPreset('iso'));
+
+            document.getElementById('btn-toggle-labels').addEventListener('click', (e) => {
+                state.showLabels = !state.showLabels;
+                e.target.textContent = state.showLabels ? 'Cotas P0–P5' : 'Mostrar Cotas';
+            });
+
+            // Modal de ecuaciones
+            const modal = document.getElementById('equations-modal');
+            const openModal = () => { modal.classList.remove('hidden'); modal.classList.add('flex'); };
+            const closeModal = () => { modal.classList.add('hidden'); modal.classList.remove('flex'); };
+            document.getElementById('btn-equations').addEventListener('click', openModal);
+            document.getElementById('btn-close-modal').addEventListener('click', closeModal);
+            modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+            // Exportación CSV
+            document.getElementById('btn-export-csv').addEventListener('click', exportTrajectoryCSV);
+
+            // Eventos orbitales de ratón y táctiles
+            const dom = renderer.domElement;
+            dom.addEventListener('contextmenu', e => e.preventDefault());
+
+            dom.addEventListener('mousedown', (e) => {
+                if (state.cameraMode === 'follow') setCameraPreset('iso');
+                if (e.button === 2 || e.shiftKey) orbit.isPanning = true;
+                else orbit.isDragging = true;
+                orbit.prevX = e.clientX;
+                orbit.prevY = e.clientY;
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (!orbit.isDragging && !orbit.isPanning) return;
+                const dx = e.clientX - orbit.prevX;
+                const dy = e.clientY - orbit.prevY;
+                orbit.prevX = e.clientX;
+                orbit.prevY = e.clientY;
+
+                if (orbit.isDragging) {
+                    orbit.theta += dx * 0.007;
+                    orbit.phi = THREE.MathUtils.clamp(orbit.phi - dy * 0.007, 0.03, Math.PI / 2 - 0.02);
+                } else if (orbit.isPanning) {
+                    const right = new THREE.Vector3(-Math.sin(orbit.theta), 0, Math.cos(orbit.theta));
+            window.addEventListener('touchend', () => { orbit.isDragging = false; });
+
+            window.addEventListener('resize', resizeViewport);
+        }
+                updateOrbitCamera();
+            });
+
+            window.addEventListener('mouseup', () => {
+                orbit.isDragging = false;
+                orbit.isPanning = false;
+            });
+
+            dom.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                orbit.radius = THREE.MathUtils.clamp(orbit.radius + e.deltaY * 0.12, 40, 420);
+                updateOrbitCamera();
+            }, { passive: false });
+
+            dom.addEventListener('touchstart', (e) => {
+                if (state.cameraMode === 'follow') setCameraPreset('iso');
+                if (e.touches.length === 1) {
+                    orbit.isDragging = true;
+                    orbit.prevX = e.touches[0].clientX;
+                    orbit.prevY = e.touches[0].clientY;
+                } else if (e.touches.length === 2) {
+                    orbit.isDragging = false;
+                    orbit.pinchDist = Math.hypot(
+                        e.touches[0].clientX - e.touches[1].clientX,
+                        e.touches[0].clientY - e.touches[1].clientY
+                    );
+                }
+            }, { passive: true });
+
+            dom.addEventListener('touchmove', (e) => {
+                if (e.touches.length === 1 && orbit.isDragging) {
+                    const dx = e.touches[0].clientX - orbit.prevX;
+                    const dy = e.touches[0].clientY - orbit.prevY;
+                    orbit.prevX = e.touches[0].clientX;
+                    orbit.prevY = e.touches[0].clientY;
+                    orbit.theta += dx * 0.008;
+                    orbit.phi = THREE.MathUtils.clamp(orbit.phi - dy * 0.008, 0.03, Math.PI / 2 - 0.02);
+                    updateOrbitCamera();
+                } else if (e.touches.length === 2) {
+                    const dist = Math.hypot(
+                        e.touches[0].clientX - e.touches[1].clientX,
+                        e.touches[0].clientY - e.touches[1].clientY
+                    );
+                    const delta = orbit.pinchDist - dist;
+                    orbit.pinchDist = dist;
+                    orbit.radius = THREE.MathUtils.clamp(orbit.radius + delta * 0.35, 40, 420);
+                    updateOrbitCamera();
+                }
+            }, { passive: true });
+
+            dom.addEventListener('touchend', () => { orbit.isDragging = false; });
+
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+        }
+
+        let lastFrameTime = performance.now();
+        function animate(now) {
+            requestAnimationFrame(animate);
+            const dt = Math.min((now - lastFrameTime) / 1000, 0.1);
+            lastFrameTime = now;
+
+            if (state.playing) {
+                updateSimulation(state.simTime + dt * state.playbackSpeed);
+            }
+
+            updateProjectedLabels();
+            renderer.render(scene, camera);
+        }
+
+        window.onload = function () {
+            initScene();
+            lastFrameTime = performance.now();
+            animate(lastFrameTime);
+        };
+    </script>
+</body>
+</html>

@@ -1,0 +1,1277 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulación 3D — Circuito Experimental de Física</title>
+    <!-- Tailwind CSS para interfaz limpia y adaptable -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Three.js r128 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Fuente Inter y JetBrains Mono para telemetría -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        * { box-sizing: border-box; user-select: none; }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+            background-color: #0b1120;
+            color: #f8fafc;
+        }
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+        }
+        .mono { font-family: 'JetBrains Mono', monospace; }
+        .hud-panel {
+            background: rgba(15, 23, 42, 0.84);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(148, 163, 184, 0.22);
+            box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.55);
+        }
+        .marker-label {
+            position: absolute;
+            transform: translate(-50%, -100%);
+            pointer-events: none;
+            z-index: 5;
+            transition: opacity 0.15s ease;
+        }
+        /* Scrollbar sutil en paneles móviles */
+        ::-webkit-scrollbar { width: 4px; height: 4px; }
+        ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 4px; }
+    </style>
+</head>
+<body>
+
+    <!-- Contenedor principal del renderizado 3D -->
+    <div id="canvas-container"></div>
+
+    <!-- Capa de etiquetas 3D proyectadas a 2D -->
+    <div id="labels-layer" class="fixed inset-0 pointer-events-none z-10 overflow-hidden"></div>
+
+    <!-- Barra Superior: Título y Controles de Simulación -->
+    <header class="fixed top-3 left-3 right-3 z-20 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2 pointer-events-none">
+        <!-- Identidad del proyecto -->
+        <div class="hud-panel rounded-xl px-4 py-2.5 pointer-events-auto flex items-center justify-between gap-4">
+            <div>
+                <div class="flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse"></span>
+                    <span class="text-[11px] font-semibold uppercase tracking-wider text-cyan-400">Modelo CAD 3D a Escala Real (1 u = 1 cm)</span>
+                </div>
+                <h1 class="text-sm sm:text-base font-bold text-white leading-tight">Circuito Experimental de Cinemática y Dinámica</h1>
+            </div>
+            <button id="btn-toggle-hud" class="lg:hidden px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-600">
+                HUD
+            </button>
+        </div>
+
+        <!-- Panel de Controles de Reproducción, Modelo y Carga -->
+        <div id="controls-bar" class="hud-panel rounded-xl p-2 pointer-events-auto flex flex-wrap items-center gap-2">
+            <!-- Reproducir / Pausar / Reiniciar -->
+            <div class="flex items-center gap-1 bg-slate-900/80 p-1 rounded-lg border border-slate-700/70">
+                <button id="btn-play" class="px-3 py-1.5 rounded-md bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer">
+                    <svg id="icon-play" class="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z"/></svg>
+                    <svg id="icon-pause" class="w-3.5 h-3.5 hidden" fill="currentColor" viewBox="0 0 20 20"><path d="M5.75 3a.75.75 0 00-.75.75v12.5c0 .414.336.75.75.75h1.5a.75.75 0 00.75-.75V3.75A.75.75 0 007.25 3h-1.5zM12.75 3a.75.75 0 00-.75.75v12.5c0 .414.336.75.75.75h1.5a.75.75 0 00.75-.75V3.75a.75.75 0 00-.75-.75h-1.5z"/></svg>
+                    <span id="txt-play">Iniciar</span>
+                </button>
+                <button id="btn-reset" class="px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs transition cursor-pointer" title="Reiniciar recorrido">
+                    Reiniciar
+                </button>
+            </div>
+
+            <!-- Selector de Régimen: Experimental vs Teórico -->
+            <div class="flex items-center gap-1 bg-slate-900/80 p-1 rounded-lg border border-slate-700/70">
+                <button id="btn-mode-exp" class="px-2.5 py-1.5 rounded-md bg-amber-500 text-slate-950 font-semibold text-xs transition cursor-pointer">
+                    Experimental
+                </button>
+                <button id="btn-mode-teo" class="px-2.5 py-1.5 rounded-md text-slate-300 hover:bg-slate-800 font-medium text-xs transition cursor-pointer">
+                    Teórico
+                </button>
+            </div>
+
+            <!-- Selector de Masa: 50g vs 250g (+250g carrito) -->
+            <div class="flex items-center gap-1 bg-slate-900/80 p-1 rounded-lg border border-slate-700/70">
+                <button id="btn-mass-50" class="px-2.5 py-1.5 rounded-md bg-emerald-500 text-slate-950 font-semibold text-xs transition cursor-pointer">
+                    50 g <span class="opacity-75 font-normal">(300g tot)</span>
+                </button>
+                <button id="btn-mass-250" class="px-2.5 py-1.5 rounded-md text-slate-300 hover:bg-slate-800 font-medium text-xs transition cursor-pointer">
+                    250 g <span class="opacity-75 font-normal">(500g tot)</span>
+                </button>
+            </div>
+
+            <!-- Velocidad de reproducción -->
+            <div class="flex items-center gap-1 bg-slate-900/80 p-1 rounded-lg border border-slate-700/70">
+                <button data-speed="0.5" class="speed-btn px-2 py-1.5 rounded-md text-slate-300 hover:bg-slate-800 text-xs mono cursor-pointer">0.5x</button>
+                <button data-speed="1" class="speed-btn px-2 py-1.5 rounded-md bg-slate-700 text-white font-semibold text-xs mono cursor-pointer">1.0x</button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Panel Izquierdo: Telemetría en Tiempo Real -->
+    <aside id="telemetry-panel" class="fixed bottom-16 sm:bottom-auto sm:top-24 left-3 z-20 w-[calc(100vw-24px)] sm:w-80 hud-panel rounded-xl p-3.5 transition-all">
+        <div class="flex items-center justify-between border-b border-slate-700/80 pb-2 mb-2.5">
+            <div>
+                <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold block">Telemetría en Tiempo Real</span>
+                <span id="hud-section-name" class="text-xs sm:text-sm font-bold text-cyan-300">T1: Primer rampa (15°)</span>
+            </div>
+            <span id="hud-badge-mode" class="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                Exp · 300 g
+            </span>
+        </div>
+
+        <!-- Barra de progreso del recorrido -->
+        <div class="mb-3">
+            <div class="flex justify-between text-[11px] text-slate-400 mb-1 mono">
+                <span>Progreso</span>
+                <span id="hud-time">t = 0.000 s / 4.673 s</span>
+            </div>
+            <div class="w-full h-2 bg-slate-800 rounded-full overflow-hidden cursor-pointer" id="timeline-bar">
+                <div id="timeline-fill" class="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 w-0 transition-all duration-75"></div>
+            </div>
+        </div>
+
+        <!-- Grid de variables cinemáticas y dinámicas -->
+        <div class="grid grid-cols-2 gap-2 text-xs">
+            <div class="bg-slate-900/75 rounded-lg p-2 border border-slate-800">
+                <span class="text-[10px] text-slate-400 block">Posición recorrida (x)</span>
+                <span id="hud-pos" class="mono font-bold text-sm text-white">0.000 m</span>
+            </div>
+            <div class="bg-slate-900/75 rounded-lg p-2 border border-slate-800">
+                <span class="text-[10px] text-slate-400 block">Altura sobre suelo (h)</span>
+                <span id="hud-height" class="mono font-bold text-sm text-emerald-400">54.32 cm</span>
+            </div>
+            <div class="bg-slate-900/75 rounded-lg p-2 border border-slate-800">
+                <span class="text-[10px] text-slate-400 block">Velocidad instantánea (v)</span>
+                <span id="hud-vel" class="mono font-bold text-sm text-cyan-400">0.000 m/s</span>
+            </div>
+            <div class="bg-slate-900/75 rounded-lg p-2 border border-slate-800">
+                <span class="text-[10px] text-slate-400 block">Aceleración tangencial (a)</span>
+                <span id="hud-acc" class="mono font-bold text-sm text-amber-400">+1.270 m/s²</span>
+            </div>
+            <div class="bg-slate-900/75 rounded-lg p-2 border border-slate-800 col-span-2 flex items-center justify-between">
+                <div>
+                    <span class="text-[10px] text-slate-400 block">Coeficiente de fricción efectivo (μ)</span>
+                    <span id="hud-mu" class="mono font-bold text-sm text-rose-400">0.134</span>
+                </div>
+                <div class="text-right">
+                    <span class="text-[10px] text-slate-400 block">Inclinación tramo (θ)</span>
+                    <span id="hud-angle" class="mono font-semibold text-xs text-slate-200">15.00°</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Desglose de Energías (K, U, E) -->
+        <div class="mt-2.5 pt-2.5 border-t border-slate-700/80">
+            <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold block mb-1.5">Energía Mecánica del Sistema</span>
+            <div class="grid grid-cols-3 gap-1.5 text-center">
+                <div class="bg-slate-900/80 rounded-lg p-1.5 border border-slate-800">
+                    <span class="text-[10px] text-sky-400 block font-semibold">Cinética (K)</span>
+                    <span id="hud-ke" class="mono font-bold text-xs text-white">0.000 J</span>
+                </div>
+                <div class="bg-slate-900/80 rounded-lg p-1.5 border border-slate-800">
+                    <span class="text-[10px] text-emerald-400 block font-semibold">Potencial (U)</span>
+                    <span id="hud-pe" class="mono font-bold text-xs text-white">1.599 J</span>
+                </div>
+                <div class="bg-slate-900/80 rounded-lg p-1.5 border border-slate-800">
+                    <span class="text-[10px] text-purple-400 block font-semibold">Total (E)</span>
+                    <span id="hud-te" class="mono font-bold text-xs text-white">1.599 J</span>
+                </div>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Barra Inferior: Selector de Vistas de Cámara y Cotas -->
+    <footer class="fixed bottom-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        <div class="hud-panel rounded-xl p-1.5 pointer-events-auto flex flex-wrap items-center gap-1">
+            <span class="text-[11px] font-semibold text-slate-400 px-2 hidden sm:inline">Cámara:</span>
+            <button data-cam="iso" class="cam-btn px-2.5 py-1.5 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-semibold text-xs transition cursor-pointer">
+                Perspectiva Libre
+            </button>
+            <button data-cam="top" class="cam-btn px-2.5 py-1.5 rounded-lg text-slate-300 hover:bg-slate-800 text-xs font-medium transition cursor-pointer">
+                Vista Superior
+            </button>
+            <button data-cam="side" class="cam-btn px-2.5 py-1.5 rounded-lg text-slate-300 hover:bg-slate-800 text-xs font-medium transition cursor-pointer">
+                Vista Lateral
+            </button>
+            <button data-cam="follow" class="cam-btn px-2.5 py-1.5 rounded-lg text-slate-300 hover:bg-slate-800 text-xs font-medium transition cursor-pointer">
+                Seguir Carrito
+            </button>
+        </div>
+
+        <div class="hud-panel rounded-xl p-1.5 pointer-events-auto flex items-center gap-2">
+            <button id="btn-toggle-labels" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition cursor-pointer">
+                Ocultar Cotas P0–P5
+            </button>
+            <span class="hidden md:inline text-[11px] text-slate-400 pr-2">
+                Arrastra: Rotar · Rueda/Pellizco: Zoom · Clic derecho: Mover
+            </span>
+        </div>
+    </footer>
+
+    <script>
+        /**
+         * =========================================================================
+         * SIMULACIÓN 3D A ESCALA REAL DEL CIRCUITO DE FÍSICA EXPERIMENTAL
+         * Escala espacial: 1 unidad de Three.js = 1 centímetro (cm)
+         * Ejes: X (horizontal derecha), Y (vertical altura), Z (profundidad)
+         * =========================================================================
+         */
+
+        // Constantes físicas fundamentales
+        const GRAVITY = 9.81; // m/s^2
+        const CART_BASE_MASS = 0.250; // kg (250 g del vehículo)
+
+        // Definición exacta de parámetros físicos (Experimento vs Teoría)
+        // Basado en las mediciones y cálculos integrados de los 5 tramos + Rampa Maleta
+        const PHYSICS_DATA = {
+            exp: {
+                label: 'Experimental',
+                // T1: Rampa recta 121 cm, 15°, baja de 54.32 cm a 23.0 cm
+                // T2: Curva 180° helicoidal, r_int=16, ancho=11, r_carrito=22.5 cm, L=71.5 cm, baja de 23 a 12 cm
+                // T3: Rampa recta 37.5 cm, 6.89°, baja de 12.0 cm a 7.5 cm
+                // T4: Curva 90° helicoidal, r_int=18.5, r_ext=33.5, r_carrito=29.0 cm, L=46.17 cm, baja de 7.5 a 0 cm
+                // T5: Frenado en línea recta sobre el piso plano (h = 0 cm)
+                sections: [
+                    { id: 'T1', name: 'T1: Primer rampa (15°)',       L: 1.2100, t: 1.3800, v0: 0.000, vf: 1.754, a:  1.271, mu: 0.134, angle: 15.00, h0: 54.32, hf: 23.00 },
+                    { id: 'T2', name: 'T2: Curva helicoidal 180°',   L: 0.7150, t: 0.8500, v0: 1.754, vf: 0.520, a: -1.452, mu: 0.308, angle:  8.85, h0: 23.00, hf: 12.00 },
+                    { id: 'T3', name: 'T3: Segunda rampa (6.89°)',   L: 0.3750, t: 0.8000, v0: 0.520, vf: 0.418, a: -0.128, mu: 0.134, angle:  6.89, h0: 12.00, hf:  7.50 },
+                    { id: 'T4', name: 'T4: Curva helicoidal 90°',    L: 0.4617, t: 1.3133, v0: 0.418, vf: 0.285, a: -0.101, mu: 0.175, angle:  9.35, h0:  7.50, hf:  0.00 },
+                    { id: 'T5', name: 'T5: Frenado en piso plano',   L: 0.0470, t: 0.3300, v0: 0.285, vf: 0.000, a: -0.864, mu: 0.088, angle:  0.00, h0:  0.00, hf:  0.00 }
+                ]
+            },
+            teo: {
+                label: 'Teórico',
+                sections: [
+                    { id: 'T1', name: 'T1: Primer rampa (15°)',       L: 1.2100, t: 1.3500, v0: 0.000, vf: 1.793, a:  1.328, mu: 0.128, angle: 15.00, h0: 54.32, hf: 23.00 },
+                    { id: 'T2', name: 'T2: Curva helicoidal 180°',   L: 0.7150, t: 0.7275, v0: 1.793, vf: 0.710, a: -1.489, mu: 0.285, angle:  8.85, h0: 23.00, hf: 12.00 },
+                    { id: 'T3', name: 'T3: Segunda rampa (6.89°)',   L: 0.3750, t: 0.5400, v0: 0.710, vf: 0.679, a: -0.058, mu: 0.127, angle:  6.89, h0: 12.00, hf:  7.50 },
+                    { id: 'T4', name: 'T4: Curva helicoidal 90°',    L: 0.4617, t: 0.8500, v0: 0.679, vf: 0.407, a: -0.320, mu: 0.198, angle:  9.35, h0:  7.50, hf:  0.00 },
+                    { id: 'T5', name: 'T5: Frenado en piso plano',   L: 0.0666, t: 0.3270, v0: 0.407, vf: 0.000, a: -1.246, mu: 0.127, angle:  0.00, h0:  0.00, hf:  0.00 }
+                ]
+            }
+        };
+
+        // Estado global de la simulación
+        const state = {
+            mode: 'exp',          // 'exp' | 'teo'
+            loadGrams: 50,        // 50 | 250
+            playing: false,
+            simTime: 0,
+            playbackSpeed: 1.0,
+            cameraMode: 'iso',    // 'iso' | 'top' | 'side' | 'follow'
+            showLabels: true
+        };
+
+        // Variables de Three.js
+        let scene, camera, renderer;
+        let cartGroup, cartLoadMesh, wheels = [];
+        let trackGroup, markersGroup;
+        let projectedMarkers = [];
+
+        // Control orbital manual (suave y sin dependencias externas que puedan fallar)
+        const orbit = {
+            target: new THREE.Vector3(15, 16, 15),
+            radius: 195,
+            theta: 0.68,     // ángulo azimutal
+            phi: 1.08,       // ángulo polar desde +Y
+            isDragging: false,
+            isPanning: false,
+            prevX: 0,
+            prevY: 0,
+            pinchDist: 0
+        };
+
+        /**
+         * Calcula la geometría paramétrica 3D de cada punto del circuito (en cm)
+         * Asegurando continuidad C0 y tangencia perfecta entre T1 -> T2 -> T3 -> T4 -> T5
+         */
+        function buildTrackParametricData() {
+            // 1. T1: Rampa recta de 121 cm a 15°
+            const L1 = 121.0;
+            const ang1 = THREE.MathUtils.degToRad(15.0);
+            const dx1 = L1 * Math.cos(ang1); // 116.876 cm
+            const dy1 = L1 * Math.sin(ang1); // 31.317 cm
+            const h0 = 23.0 + dy1;           // 54.317 cm
+            const h1 = 23.0;                 // 23.000 cm
+
+            // Centramos el circuito alrededor del origen
+            const P0 = new THREE.Vector3(-65, h0, -35);
+            const P1 = new THREE.Vector3(P0.x + dx1, h1, P0.z); // (+51.876, 23.0, -35)
+
+            // 2. T2: Curva helicoidal de 180° (r_int = 16, ancho = 11 => r_ext = 27, r_centro = 21.5 cm)
+            // El carrito mide 9 cm de ancho; recargado al exterior circula en r_cart = 27 - 4.5 = 22.5 cm
+            const rIn2 = 16.0, w2 = 11.0, rExt2 = 27.0, rMid2 = 21.5, rCart2 = 22.5;
+            // Viene en dirección +X, gira 180° hacia +Z para salir en dirección -X
+            const C2 = new THREE.Vector3(P1.x, 0, P1.z + rMid2);
+            const h2 = 12.0;
+            const P2 = new THREE.Vector3(P1.x, h2, P1.z + 2 * rMid2); // (+51.876, 12.0, +8.0)
+
+            // 3. T3: Segunda rampa recta de 37.5 cm que baja de 12.0 cm a 7.5 cm (dh = 4.5 cm)
+            const L3 = 37.5;
+            const dy3 = 4.5;
+            const dx3 = Math.sqrt(L3 * L3 - dy3 * dy3); // 37.229 cm
+            const h3 = 7.5;
+            // Avanza en dirección -X
+            const P3 = new THREE.Vector3(P2.x - dx3, h3, P2.z); // (+14.647, 7.5, +8.0)
+
+            // 4. T4: Curva helicoidal de 90° (r_int = 18.5, r_ext = 33.5 => ancho = 15, r_centro = 26.0 cm)
+            // Carrito recargado al exterior: r_cart = 33.5 - 4.5 = 29.0 cm
+            const rIn4 = 18.5, w4 = 15.0, rExt4 = 33.5, rMid4 = 26.0, rCart4 = 29.0;
+            // Viene en dirección -X, gira 90° hacia +Z (izquierda mirando hacia -X) para salir en dirección +Z
+            const C4 = new THREE.Vector3(P3.x, 0, P3.z + rMid4);
+            const h4 = 0.0;
+            const P4 = new THREE.Vector3(P3.x - rMid4, h4, P3.z + rMid4); // (-11.353, 0.0, +34.0)
+
+            // 5. T5: Tramo recto sobre el piso plano en dirección +Z (frenado)
+            const P5_exp = new THREE.Vector3(P4.x, 0, P4.z + 4.70);
+            const P5_teo = new THREE.Vector3(P4.x, 0, P4.z + 6.66);
+
+            return {
+                P0, P1, P2, P3, P4, P5_exp, P5_teo,
+                dx1, dy1, h0, h1,
+                C2, rIn2, rExt2, rMid2, rCart2, w2, h2,
+                dx3, dy3, h3,
+                C4, rIn4, rExt4, rMid4, rCart4, w4, h4
+            };
+        }
+
+        const geomParams = buildTrackParametricData();
+
+        /**
+         * Evalúa la posición 3D (en cm) y vector tangente unitario del carrito
+         * dado el índice de tramo (0..4) y la fracción normalizada u en [0, 1]
+         */
+        function evaluateCartPose(sectionIndex, u, mode) {
+            const g = geomParams;
+            const pos = new THREE.Vector3();
+            const tangent = new THREE.Vector3();
+
+            if (sectionIndex === 0) {
+                // T1: Recta de P0 a P1 (+X, -Y)
+                pos.lerpVectors(g.P0, g.P1, u);
+                tangent.subVectors(g.P1, g.P0).normalize();
+            } else if (sectionIndex === 1) {
+                // T2: Curva 180° alrededor de C2. Ángulo alfa de -PI/2 a +PI/2
+                const alpha = -Math.PI / 2 + u * Math.PI;
+                // Trayectoria del carrito ligeramente recargada al borde exterior (rCart2 = 22.5 cm)
+                const r = THREE.MathUtils.lerp(g.rMid2, g.rCart2, Math.sin(u * Math.PI));
+                pos.x = g.C2.x + r * Math.cos(alpha);
+                pos.z = g.C2.z + r * Math.sin(alpha);
+                pos.y = THREE.MathUtils.lerp(g.h1, g.h2, u);
+
+                const horizSlope = Math.PI * r;
+                const dy = g.h2 - g.h1;
+                tangent.set(-r * Math.sin(alpha) * Math.PI, dy, r * Math.cos(alpha) * Math.PI).normalize();
+            } else if (sectionIndex === 2) {
+                // T3: Recta de P2 a P3 (-X, -Y)
+                pos.lerpVectors(g.P2, g.P3, u);
+                tangent.subVectors(g.P3, g.P2).normalize();
+            } else if (sectionIndex === 3) {
+                // T4: Curva 90° alrededor de C4. De ángulo -PI/2 (en P3) a -PI (en P4)
+                const alpha = -Math.PI / 2 - u * (Math.PI / 2);
+                const r = THREE.MathUtils.lerp(g.rMid4, g.rCart4, Math.sin(u * Math.PI * 0.8));
+                pos.x = g.C4.x + r * Math.cos(alpha);
+                pos.z = g.C4.z + r * Math.sin(alpha);
+                pos.y = THREE.MathUtils.lerp(g.h3, g.h4, u);
+
+                const dy = g.h4 - g.h3;
+                tangent.set(r * Math.sin(alpha) * (Math.PI / 2), dy, -r * Math.cos(alpha) * (Math.PI / 2)).normalize();
+            } else {
+                // T5: Línea recta sobre el piso en dirección +Z
+                const distCm = (mode === 'exp' ? 4.70 : 6.66) * u;
+                pos.set(g.P4.x, 0, g.P4.z + distCm);
+                tangent.set(0, 0, 1);
+            }
+
+            return { pos, tangent };
+        }
+
+        /**
+         * Inicializa la escena, luces, suelo graduado, pistas 3D, rampa de la maleta y carrito
+         */
+        function initScene() {
+            const container = document.getElementById('canvas-container');
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0b1120);
+            scene.fog = new THREE.FogExp2(0x0b1120, 0.0016);
+
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 1, 1500);
+            updateOrbitCamera();
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            container.appendChild(renderer.domElement);
+
+            // Iluminación estilo estudio técnico/CAD
+            const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 0.75);
+            hemiLight.position.set(0, 200, 0);
+            scene.add(hemiLight);
+
+            const dirLight = new THREE.DirectionalLight(0xffffff, 1.05);
+            dirLight.position.set(80, 180, 110);
+            dirLight.castShadow = true;
+            dirLight.shadow.mapSize.width = 2048;
+            dirLight.shadow.mapSize.height = 2048;
+            dirLight.shadow.camera.near = 20;
+            dirLight.shadow.camera.far = 450;
+            const d = 140;
+            dirLight.shadow.camera.left = -d;
+            dirLight.shadow.camera.right = d;
+            dirLight.shadow.camera.top = d;
+            dirLight.shadow.camera.bottom = -d;
+            dirLight.shadow.bias = -0.0005;
+            scene.add(dirLight);
+
+            const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.35);
+            rimLight.position.set(-120, 90, -90);
+            scene.add(rimLight);
+
+            buildFloorGrid();
+            buildCircuitGeometry();
+            buildSuitcaseRamp();
+            buildCartModel();
+            buildSectionMarkers();
+
+            setupEventListeners();
+            updateSimulation(0);
+        }
+
+        /**
+         * Crea un suelo técnico cuadriculado cada 10 cm con líneas principales cada 50 cm
+         */
+        function buildFloorGrid() {
+            const floorGeo = new THREE.PlaneGeometry(500, 500);
+            const floorMat = new THREE.MeshStandardMaterial({
+                color: 0x0f172a,
+                roughness: 0.85,
+                metalness: 0.1
+            });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            floor.position.y = -0.05;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // Cuadrícula de 10 cm (400x400 cm -> 40 divisiones)
+            const gridSub = new THREE.GridHelper(400, 40, 0x334155, 0x1e293b);
+            gridSub.position.y = 0.01;
+            scene.add(gridSub);
+
+            // Cuadrícula mayor de 50 cm
+            const gridMain = new THREE.GridHelper(400, 8, 0x475569, 0x334155);
+            gridMain.position.y = 0.02;
+            scene.add(gridMain);
+        }
+
+        /**
+         * Genera una malla de canal en U (base + 2 paredes laterales transparentes)
+         * a partir de una lista de puntos centrales y anchos
+         */
+        function createChannelMesh(points, widths, trackMat, wallMat, wallHeight = 3.2) {
+            const group = new THREE.Group();
+            const basePositions = [];
+            const baseIndices = [];
+            const wallPositions = [];
+            const wallIndices = [];
+
+            const thickness = 0.6;
+
+            for (let i = 0; i < points.length; i++) {
+                const p = points[i];
+                const halfW = widths[i] * 0.5;
+
+                // Tangente horizontal en XZ
+                const tang = new THREE.Vector3();
+                if (i < points.length - 1) {
+                    tang.subVectors(points[i + 1], p);
+                } else {
+                    tang.subVectors(p, points[i - 1]);
+                }
+                tang.y = 0;
+                if (tang.lengthSq() < 1e-6) tang.set(0, 0, 1);
+                tang.normalize();
+
+                // Normal lateral a la derecha en el plano XZ
+                const right = new THREE.Vector3(-tang.z, 0, tang.x);
+
+                const leftEdge = p.clone().addScaledVector(right, -halfW);
+                const rightEdge = p.clone().addScaledVector(right, halfW);
+
+                // Vértices de la superficie de rodadura
+                basePositions.push(leftEdge.x, leftEdge.y, leftEdge.z);
+                basePositions.push(rightEdge.x, rightEdge.y, rightEdge.z);
+
+                // Vértices de paredes laterales (izquierda y derecha)
+                wallPositions.push(leftEdge.x, leftEdge.y, leftEdge.z);
+                wallPositions.push(leftEdge.x, leftEdge.y + wallHeight, leftEdge.z);
+                wallPositions.push(rightEdge.x, rightEdge.y, rightEdge.z);
+                wallPositions.push(rightEdge.x, rightEdge.y + wallHeight, rightEdge.z);
+
+                if (i < points.length - 1) {
+                    const b = i * 2;
+                    baseIndices.push(b, b + 2, b + 1);
+                    baseIndices.push(b + 1, b + 2, b + 3);
+
+                    const w = i * 4;
+                    // Pared izquierda
+                    wallIndices.push(w, w + 4, w + 1);
+                    wallIndices.push(w + 1, w + 4, w + 5);
+                    // Pared derecha
+                    wallIndices.push(w + 2, w + 3, w + 6);
+                    wallIndices.push(w + 3, w + 7, w + 6);
+                }
+            }
+
+            const baseGeo = new THREE.BufferGeometry();
+            baseGeo.setAttribute('position', new THREE.Float32BufferAttribute(basePositions, 3));
+            baseGeo.setIndex(baseIndices);
+            baseGeo.computeVertexNormals();
+
+            const baseMesh = new THREE.Mesh(baseGeo, trackMat);
+            baseMesh.receiveShadow = true;
+            baseMesh.castShadow = true;
+            group.add(baseMesh);
+
+            const wallGeo = new THREE.BufferGeometry();
+            wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(wallPositions, 3));
+            wallGeo.setIndex(wallIndices);
+            wallGeo.computeVertexNormals();
+
+            const wallMesh = new THREE.Mesh(wallGeo, wallMat);
+            group.add(wallMesh);
+
+            // Línea central guía
+            const lineGeo = new THREE.BufferGeometry().setFromPoints(
+                points.map(pt => new THREE.Vector3(pt.x, pt.y + 0.08, pt.z))
+            );
+            const lineMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.65 });
+            group.add(new THREE.Line(lineGeo, lineMat));
+
+            return group;
+        }
+
+        /**
+         * Construye los 5 tramos de la pista y los soportes estructurales verticales
+         */
+        function buildCircuitGeometry() {
+            trackGroup = new THREE.Group();
+            const g = geomParams;
+
+            const trackMat = new THREE.MeshStandardMaterial({
+                color: 0x334155,
+                roughness: 0.45,
+                metalness: 0.25,
+                side: THREE.DoubleSide
+            });
+
+            const curveMat = new THREE.MeshStandardMaterial({
+                color: 0x1e3a5f,
+                roughness: 0.4,
+                metalness: 0.3,
+                side: THREE.DoubleSide
+            });
+
+            const wallMat = new THREE.MeshPhysicalMaterial({
+                color: 0x7dd3fc,
+                transparent: true,
+                opacity: 0.28,
+                roughness: 0.15,
+                metalness: 0.1,
+                side: THREE.DoubleSide,
+                depthWrite: false
+            });
+
+            // --- T1: Primer rampa recta (121 cm, 15°, ancho 11 cm) ---
+            const ptsT1 = [], wT1 = [];
+            for (let i = 0; i <= 24; i++) {
+                const u = i / 24;
+                ptsT1.push(new THREE.Vector3().lerpVectors(g.P0, g.P1, u));
+                wT1.push(11.0);
+            }
+            trackGroup.add(createChannelMesh(ptsT1, wT1, trackMat, wallMat));
+
+            // --- T2: Curva helicoidal 180° (r_int=16, r_ext=27, r_mid=21.5, ancho=11 cm) ---
+            const ptsT2 = [], wT2 = [];
+            const stepsT2 = 48;
+            for (let i = 0; i <= stepsT2; i++) {
+                const u = i / stepsT2;
+                const alpha = -Math.PI / 2 + u * Math.PI;
+                ptsT2.push(new THREE.Vector3(
+                    g.C2.x + g.rMid2 * Math.cos(alpha),
+                    THREE.MathUtils.lerp(g.h1, g.h2, u),
+                    g.C2.z + g.rMid2 * Math.sin(alpha)
+                ));
+                wT2.push(11.0);
+            }
+            trackGroup.add(createChannelMesh(ptsT2, wT2, curveMat, wallMat));
+
+            // --- T3: Segunda rampa recta (37.5 cm, 6.89°, transición de ancho 11 -> 15 cm) ---
+            const ptsT3 = [], wT3 = [];
+            for (let i = 0; i <= 16; i++) {
+                const u = i / 16;
+                ptsT3.push(new THREE.Vector3().lerpVectors(g.P2, g.P3, u));
+                wT3.push(THREE.MathUtils.lerp(11.0, 15.0, u));
+            }
+            trackGroup.add(createChannelMesh(ptsT3, wT3, trackMat, wallMat));
+
+            // --- T4: Curva helicoidal 90° (r_int=18.5, r_ext=33.5, r_mid=26.0, ancho=15 cm) ---
+            const ptsT4 = [], wT4 = [];
+            const stepsT4 = 36;
+            for (let i = 0; i <= stepsT4; i++) {
+                const u = i / stepsT4;
+                const alpha = -Math.PI / 2 - u * (Math.PI / 2);
+                ptsT4.push(new THREE.Vector3(
+                    g.C4.x + g.rMid4 * Math.cos(alpha),
+                    THREE.MathUtils.lerp(g.h3, g.h4, u),
+                    g.C4.z + g.rMid4 * Math.sin(alpha)
+                ));
+                wT4.push(15.0);
+            }
+            trackGroup.add(createChannelMesh(ptsT4, wT4, curveMat, wallMat));
+
+            // --- T5: Zona de frenado en línea recta sobre el suelo ---
+            const brakeZoneGeo = new THREE.PlaneGeometry(16, 26);
+            const brakeZoneMat = new THREE.MeshStandardMaterial({
+                color: 0x1e293b,
+                roughness: 0.8,
+                side: THREE.DoubleSide
+            });
+            const brakeZone = new THREE.Mesh(brakeZoneGeo, brakeZoneMat);
+            brakeZone.rotation.x = -Math.PI / 2;
+            brakeZone.position.set(g.P4.x, 0.03, g.P4.z + 13);
+            brakeZone.receiveShadow = true;
+            trackGroup.add(brakeZone);
+
+            // Regla graduada en cm sobre el piso para visualizar distancia de frenado (4.7 cm vs 6.66 cm)
+            const rulerGroup = new THREE.Group();
+            for (let cm = 0; cm <= 15; cm++) {
+                const tickGeo = new THREE.PlaneGeometry(cm % 5 === 0 ? 6 : 3, 0.25);
+                const tickMat = new THREE.MeshBasicMaterial({
+                    color: cm === 5 ? 0xf59e0b : (cm === 7 ? 0x38bdf8 : 0x94a3b8)
+                });
+                const tick = new THREE.Mesh(tickGeo, tickMat);
+                tick.rotation.x = -Math.PI / 2;
+                tick.position.set(g.P4.x + 8.5, 0.05, g.P4.z + cm);
+                rulerGroup.add(tick);
+            }
+            trackGroup.add(rulerGroup);
+
+            // Columnas de soporte estructural en los puntos clave
+            const pillarMat = new THREE.MeshStandardMaterial({
+                color: 0x475569,
+                roughness: 0.5,
+                metalness: 0.6
+            });
+            const supportPoints = [
+                g.P0,
+                new THREE.Vector3().lerpVectors(g.P0, g.P1, 0.5),
+                g.P1,
+                ptsT2[Math.floor(stepsT2 / 2)],
+                g.P2,
+                g.P3
+            ];
+
+            supportPoints.forEach(pt => {
+                if (pt.y > 0.5) {
+                    const colGeo = new THREE.CylinderGeometry(0.9, 1.2, pt.y, 12);
+                    const col = new THREE.Mesh(colGeo, pillarMat);
+                    col.position.set(pt.x, pt.y / 2, pt.z);
+                    col.castShadow = true;
+                    col.receiveShadow = true;
+                    trackGroup.add(col);
+
+                    // Base circular en el piso
+                    const baseGeo = new THREE.CylinderGeometry(3.2, 3.5, 0.5, 16);
+                    const base = new THREE.Mesh(baseGeo, pillarMat);
+                    base.position.set(pt.x, 0.25, pt.z);
+                    trackGroup.add(base);
+                }
+            });
+
+            scene.add(trackGroup);
+        }
+
+        /**
+         * Construye a un lado la Rampa de la maleta (T0: 40 cm a 33°, altura 21.8 cm)
+         */
+        function buildSuitcaseRamp() {
+            const L0 = 40.0;
+            const ang0 = THREE.MathUtils.degToRad(33.0);
+            const dx0 = L0 * Math.cos(ang0); // 33.547 cm
+            const dy0 = L0 * Math.sin(ang0); // 21.786 cm
+
+            const startPt = new THREE.Vector3(-85, dy0, 35);
+            const endPt = new THREE.Vector3(startPt.x + dx0, 0, startPt.z);
+
+            const trackMat = new THREE.MeshStandardMaterial({
+                color: 0x3f3f46,
+                roughness: 0.5,
+                metalness: 0.2,
+                side: THREE.DoubleSide
+            });
+            const wallMat = new THREE.MeshPhysicalMaterial({
+                color: 0xfbbf24,
+                transparent: true,
+                opacity: 0.22,
+                side: THREE.DoubleSide,
+                depthWrite: false
+            });
+
+            const pts = [startPt, endPt];
+            const widths = [14.0, 14.0];
+            const rampMesh = createChannelMesh(pts, widths, trackMat, wallMat, 2.5);
+            scene.add(rampMesh);
+
+            // Soporte trasero de la rampa de la maleta
+            const pillarMat = new THREE.MeshStandardMaterial({ color: 0x52525b, metalness: 0.5, roughness: 0.5 });
+            const colGeo = new THREE.CylinderGeometry(1.0, 1.3, dy0, 12);
+            const col = new THREE.Mesh(colGeo, pillarMat);
+            col.position.set(startPt.x, dy0 / 2, startPt.z);
+            col.castShadow = true;
+            scene.add(col);
+
+            // Bloque representativo de la maleta/objeto de prueba en lo alto
+            const boxGeo = new THREE.BoxGeometry(8, 4, 8);
+            const boxMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4 });
+            const box = new THREE.Mesh(boxGeo, boxMat);
+            box.position.set(startPt.x + 4 * Math.cos(ang0), dy0 - 4 * Math.sin(ang0) + 2.1, startPt.z);
+            box.rotation.z = -ang0;
+            box.castShadow = true;
+            scene.add(box);
+
+            // Guardar punto para etiqueta
+            geomParams.P_maleta = startPt;
+        }
+
+        /**
+         * Construye el modelo 3D del carrito experimental (9 cm ancho x 20 cm largo, 250 g)
+         * más el bloque de carga superior (50 g o 250 g)
+         */
+        function buildCartModel() {
+            cartGroup = new THREE.Group();
+
+            // Chasis principal (9 cm ancho en Z local, 20 cm largo en X local)
+            const chassisGeo = new THREE.BoxGeometry(19.0, 1.8, 8.6);
+            const chassisMat = new THREE.MeshStandardMaterial({
+                color: 0x0284c7,
+                roughness: 0.3,
+                metalness: 0.45
+            });
+            const chassis = new THREE.Mesh(chassisGeo, chassisMat);
+            chassis.position.y = 2.0;
+            chassis.castShadow = true;
+            cartGroup.add(chassis);
+
+            // Cabina/defensa frontal aerodinámica para distinguir el frente (+X local)
+            const noseGeo = new THREE.BoxGeometry(3.0, 1.4, 7.6);
+            const noseMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.25 });
+            const nose = new THREE.Mesh(noseGeo, noseMat);
+            nose.position.set(9.5, 1.8, 0);
+            nose.castShadow = true;
+            cartGroup.add(nose);
+
+            // 4 Ruedas con llanta de goma y rin metálico
+            const wheelGeo = new THREE.CylinderGeometry(1.3, 1.3, 1.1, 20);
+            wheelGeo.rotateX(Math.PI / 2);
+            const tireMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.85 });
+            const rimGeo = new THREE.CylinderGeometry(0.65, 0.65, 1.15, 12);
+            rimGeo.rotateX(Math.PI / 2);
+            const rimMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.8, roughness: 0.2 });
+
+            const wheelCoords = [
+                [ 6.2, 1.3,  4.4],
+                [ 6.2, 1.3, -4.4],
+                [-6.2, 1.3,  4.4],
+                [-6.2, 1.3, -4.4]
+            ];
+
+            wheels = [];
+            wheelCoords.forEach(([wx, wy, wz]) => {
+                const wGroup = new THREE.Group();
+                wGroup.position.set(wx, wy, wz);
+                wGroup.add(new THREE.Mesh(wheelGeo, tireMat));
+                wGroup.add(new THREE.Mesh(rimGeo, rimMat));
+                cartGroup.add(wGroup);
+                wheels.push(wGroup);
+            });
+
+            // Masa de carga desmontable encima del chasis (cambia de tamaño y color entre 50g y 250g)
+            const loadGeo = new THREE.BoxGeometry(7.5, 1.8, 6.2);
+            const loadMat = new THREE.MeshStandardMaterial({
+                color: 0x10b981,
+                roughness: 0.35,
+                metalness: 0.3
+            });
+            cartLoadMesh = new THREE.Mesh(loadGeo, loadMat);
+            cartLoadMesh.position.set(-1.5, 3.8, 0);
+            cartLoadMesh.castShadow = true;
+            cartGroup.add(cartLoadMesh);
+
+            scene.add(cartGroup);
+        }
+
+        /**
+         * Crea marcadores visuales en 3D y sus etiquetas HTML sincronizadas (P0 a P5 + Maleta)
+         */
+        function buildSectionMarkers() {
+            markersGroup = new THREE.Group();
+            const labelsLayer = document.getElementById('labels-layer');
+            labelsLayer.innerHTML = '';
+            projectedMarkers = [];
+
+            const g = geomParams;
+            const pointsDef = [
+                { id: 'P0', title: 'P0 · Inicio T1', desc: 'h = 54.32 cm · v₀ = 0 m/s', pos: g.P0, color: '#38bdf8' },
+                { id: 'P1', title: 'P1 · Fin Rampa 1 / Curva 180°', desc: 'h = 23.0 cm · L₁ = 121 cm', pos: g.P1, color: '#fbbf24' },
+                { id: 'P2', title: 'P2 · Fin Curva 180° / Rampa 2', desc: 'h = 12.0 cm · Δh = 11 cm', pos: g.P2, color: '#fbbf24' },
+                { id: 'P3', title: 'P3 · Fin Rampa 2 / Curva 90°', desc: 'h = 7.5 cm · L₃ = 37.5 cm', pos: g.P3, color: '#fbbf24' },
+                { id: 'P4', title: 'P4 · Fin Curva 90° / Piso', desc: 'h = 0.0 cm · Inicio frenado', pos: g.P4, color: '#34d399' },
+                { id: 'T0', title: 'T0 · Rampa de la Maleta', desc: 'L = 40 cm · 33° · h = 21.8 cm', pos: g.P_maleta, color: '#f59e0b' }
+            ];
+
+            pointsDef.forEach(item => {
+                // Esfera indicadora sobre el borde
+                const dotGeo = new THREE.SphereGeometry(1.1, 16, 16);
+                const dotMat = new THREE.MeshBasicMaterial({ color: item.color });
+                const dot = new THREE.Mesh(dotGeo, dotMat);
+                dot.position.set(item.pos.x, item.pos.y + 3.6, item.pos.z);
+                markersGroup.add(dot);
+
+                // Elemento HTML flotante
+                const el = document.createElement('div');
+                el.className = 'marker-label';
+                el.innerHTML = `
+                    <div class="px-2 py-1 rounded-md bg-slate-900/90 border border-slate-600/80 shadow-lg text-left whitespace-nowrap">
+                        <div class="text-[10px] font-bold leading-tight" style="color:${item.color}">${item.title}</div>
+                        <div class="text-[9px] text-slate-300 mono leading-tight">${item.desc}</div>
+                    </div>
+                    <div class="w-0.5 h-3 mx-auto bg-slate-400/70"></div>
+                `;
+                labelsLayer.appendChild(el);
+
+                projectedMarkers.push({
+                    worldPos: new THREE.Vector3(item.pos.x, item.pos.y + 4.2, item.pos.z),
+                    element: el
+                });
+            });
+
+            scene.add(markersGroup);
+        }
+
+        /**
+         * Actualiza la física, posición del carrito y telemetría HUD para el instante `t`
+         */
+        function updateSimulation(t) {
+            const sections = PHYSICS_DATA[state.mode].sections;
+            const totalTime = sections.reduce((acc, s) => acc + s.t, 0);
+            state.simTime = THREE.MathUtils.clamp(t, 0, totalTime);
+
+            // Determinar tramo activo
+            let elapsed = 0;
+            let activeIdx = sections.length - 1;
+            let localT = sections[activeIdx].t;
+
+            for (let i = 0; i < sections.length; i++) {
+                if (state.simTime <= elapsed + sections[i].t || i === sections.length - 1) {
+                    activeIdx = i;
+                    localT = Math.max(0, state.simTime - elapsed);
+                    break;
+                }
+                elapsed += sections[i].t;
+            }
+
+            const sec = sections[activeIdx];
+            // Cinemática uniformemente acelerada dentro del tramo:
+            // s(localT) = v0 * localT + 0.5 * a * localT^2
+            let sLocal = sec.v0 * localT + 0.5 * sec.a * localT * localT;
+            sLocal = THREE.MathUtils.clamp(sLocal, 0, sec.L);
+            const u = sec.L > 0 ? (sLocal / sec.L) : 1;
+
+            // Velocidad instantánea v(localT) = v0 + a * localT
+            const vInst = Math.max(0, sec.v0 + sec.a * localT);
+
+            // Distancia acumulada total (en m)
+            let prevDist = 0;
+            for (let i = 0; i < activeIdx; i++) prevDist += sections[i].L;
+            const totalDist = prevDist + sLocal;
+
+            // Altura instantánea (en cm y m)
+            const hCm = THREE.MathUtils.lerp(sec.h0, sec.hf, u);
+            const hMeters = hCm / 100.0;
+
+            // Masa total del sistema (carga + 250 g del carrito)
+            const totalMassKg = CART_BASE_MASS + (state.loadGrams / 1000.0);
+
+            // Energías mecánicas (en Joules)
+            const ke = 0.5 * totalMassKg * vInst * vInst;
+            const pe = totalMassKg * GRAVITY * hMeters;
+            const te = ke + pe;
+
+            // Posicionar y orientar el carrito en la escena 3D
+            const { pos, tangent } = evaluateCartPose(activeIdx, u, state.mode);
+            cartGroup.position.copy(pos);
+
+            // Alinear eje local +X del carrito con el vector tangente de la pista
+            const up = new THREE.Vector3(0, 1, 0);
+            const zAxis = new THREE.Vector3().crossVectors(tangent, up).normalize();
+            const yAxis = new THREE.Vector3().crossVectors(zAxis, tangent).normalize();
+            const rotMatrix = new THREE.Matrix4().makeBasis(tangent, yAxis, zAxis);
+            cartGroup.quaternion.setFromRotationMatrix(rotMatrix);
+
+            // Rotar ruedas proporcionalmente a la distancia recorrida (radio rueda = 1.3 cm)
+            const wheelAngle = -(totalDist * 100) / 1.3;
+            wheels.forEach(w => { w.rotation.z = wheelAngle; });
+
+            // Si estamos en modo de cámara subjetiva, seguir suavemente al carrito
+            if (state.cameraMode === 'follow') {
+                const camOffset = tangent.clone().multiplyScalar(-38).add(new THREE.Vector3(0, 18, 0));
+                const desiredCamPos = pos.clone().add(camOffset);
+                camera.position.lerp(desiredCamPos, 0.15);
+                const lookTarget = pos.clone().add(tangent.clone().multiplyScalar(15)).add(new THREE.Vector3(0, 3, 0));
+                camera.lookAt(lookTarget);
+            }
+
+            // Actualizar valores en el HUD
+            document.getElementById('hud-section-name').textContent = sec.name;
+            document.getElementById('hud-time').textContent = `t = ${state.simTime.toFixed(3)} s / ${totalTime.toFixed(3)} s`;
+            document.getElementById('timeline-fill').style.width = `${(state.simTime / totalTime) * 100}%`;
+
+            document.getElementById('hud-pos').textContent = `${totalDist.toFixed(3)} m`;
+            document.getElementById('hud-height').textContent = `${hCm.toFixed(2)} cm`;
+            document.getElementById('hud-vel').textContent = `${vInst.toFixed(3)} m/s`;
+            document.getElementById('hud-acc').textContent = `${sec.a >= 0 ? '+' : ''}${sec.a.toFixed(3)} m/s²`;
+            document.getElementById('hud-mu').textContent = sec.mu.toFixed(3);
+            document.getElementById('hud-angle').textContent = `${sec.angle.toFixed(2)}°`;
+
+            document.getElementById('hud-ke').textContent = `${ke.toFixed(3)} J`;
+            document.getElementById('hud-pe').textContent = `${pe.toFixed(3)} J`;
+            document.getElementById('hud-te').textContent = `${te.toFixed(3)} J`;
+
+            // Detener al concluir el recorrido
+            if (state.simTime >= totalTime && state.playing) {
+                setPlaying(false);
+            }
+        }
+
+        /**
+         * Actualiza la posición de la cámara orbital según coordenadas esféricas
+         */
+        function updateOrbitCamera() {
+            if (state.cameraMode === 'follow') return;
+            const sinPhi = Math.sin(orbit.phi);
+            camera.position.x = orbit.target.x + orbit.radius * sinPhi * Math.cos(orbit.theta);
+            camera.position.y = orbit.target.y + orbit.radius * Math.cos(orbit.phi);
+            camera.position.z = orbit.target.z + orbit.radius * sinPhi * Math.sin(orbit.theta);
+            camera.lookAt(orbit.target);
+        }
+
+        /**
+         * Proyecta las coordenadas 3D de los puntos P0-P5 a coordenadas de pantalla 2D
+         */
+        function updateProjectedLabels() {
+            const labelsLayer = document.getElementById('labels-layer');
+            if (!state.showLabels) {
+                labelsLayer.style.display = 'none';
+                return;
+            }
+            labelsLayer.style.display = 'block';
+
+            const w = window.innerWidth;
+            const h = window.innerHeight;
+
+            projectedMarkers.forEach(m => {
+                const v = m.worldPos.clone().project(camera);
+                if (v.z > 1) {
+                    m.element.style.opacity = '0';
+                } else {
+                    const x = (v.x * 0.5 + 0.5) * w;
+                    const y = (-v.y * 0.5 + 0.5) * h;
+                    m.element.style.left = `${x}px`;
+                    m.element.style.top = `${y}px`;
+                    m.element.style.opacity = '1';
+                }
+            });
+        }
+
+        /**
+         * Cambia el estado de reproducción y actualiza iconos del botón
+         */
+        function setPlaying(flag) {
+            const totalTime = PHYSICS_DATA[state.mode].sections.reduce((acc, s) => acc + s.t, 0);
+            if (flag && state.simTime >= totalTime - 0.001) {
+                state.simTime = 0;
+            }
+            state.playing = flag;
+            document.getElementById('icon-play').classList.toggle('hidden', flag);
+            document.getElementById('icon-pause').classList.toggle('hidden', !flag);
+            document.getElementById('txt-play').textContent = flag ? 'Pausar' : 'Iniciar';
+        }
+
+        /**
+         * Cambia entre modelo Experimental y Teórico
+         */
+        function setMode(newMode) {
+            state.mode = newMode;
+            const btnExp = document.getElementById('btn-mode-exp');
+            const btnTeo = document.getElementById('btn-mode-teo');
+            const badge = document.getElementById('hud-badge-mode');
+
+            if (newMode === 'exp') {
+                btnExp.className = 'px-2.5 py-1.5 rounded-md bg-amber-500 text-slate-950 font-semibold text-xs transition cursor-pointer';
+                btnTeo.className = 'px-2.5 py-1.5 rounded-md text-slate-300 hover:bg-slate-800 font-medium text-xs transition cursor-pointer';
+                badge.className = 'px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-amber-500/20 text-amber-300 border border-amber-500/40';
+            } else {
+                btnTeo.className = 'px-2.5 py-1.5 rounded-md bg-sky-500 text-slate-950 font-semibold text-xs transition cursor-pointer';
+                btnExp.className = 'px-2.5 py-1.5 rounded-md text-slate-300 hover:bg-slate-800 font-medium text-xs transition cursor-pointer';
+                badge.className = 'px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-sky-500/20 text-sky-300 border border-sky-500/40';
+            }
+            updateBadgeText();
+            updateSimulation(state.simTime);
+        }
+
+        /**
+         * Cambia entre masa de 50 g y 250 g (+ 250 g del carrito)
+         */
+        function setMass(grams) {
+            state.loadGrams = grams;
+            const btn50 = document.getElementById('btn-mass-50');
+            const btn250 = document.getElementById('btn-mass-250');
+
+            if (grams === 50) {
+                btn50.className = 'px-2.5 py-1.5 rounded-md bg-emerald-500 text-slate-950 font-semibold text-xs transition cursor-pointer';
+                btn250.className = 'px-2.5 py-1.5 rounded-md text-slate-300 hover:bg-slate-800 font-medium text-xs transition cursor-pointer';
+                cartLoadMesh.scale.set(1, 0.7, 1);
+                cartLoadMesh.position.y = 3.5;
+                cartLoadMesh.material.color.setHex(0x10b981);
+            } else {
+                btn250.className = 'px-2.5 py-1.5 rounded-md bg-purple-500 text-white font-semibold text-xs transition cursor-pointer';
+                btn50.className = 'px-2.5 py-1.5 rounded-md text-slate-300 hover:bg-slate-800 font-medium text-xs transition cursor-pointer';
+                cartLoadMesh.scale.set(1.25, 1.8, 1.15);
+                cartLoadMesh.position.y = 4.5;
+                cartLoadMesh.material.color.setHex(0xa855f7);
+            }
+            updateBadgeText();
+            updateSimulation(state.simTime);
+        }
+
+        function updateBadgeText() {
+            const tot = 250 + state.loadGrams;
+            const mTxt = state.mode === 'exp' ? 'Exp' : 'Teo';
+            document.getElementById('hud-badge-mode').textContent = `${mTxt} · ${tot} g`;
+        }
+
+        /**
+         * Configura las vistas predefinidas de cámara
+         */
+        function setCameraPreset(preset) {
+            state.cameraMode = preset;
+            document.querySelectorAll('.cam-btn').forEach(b => {
+                const active = b.dataset.cam === preset;
+                b.className = active
+                    ? 'cam-btn px-2.5 py-1.5 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-semibold text-xs transition cursor-pointer'
+                    : 'cam-btn px-2.5 py-1.5 rounded-lg text-slate-300 hover:bg-slate-800 text-xs font-medium transition cursor-pointer';
+            });
+
+            if (preset === 'iso') {
+                orbit.target.set(10, 16, 12);
+                orbit.radius = 195;
+                orbit.theta = 0.68;
+                orbit.phi = 1.08;
+                updateOrbitCamera();
+            } else if (preset === 'top') {
+                orbit.target.set(5, 0, 5);
+                orbit.radius = 220;
+                orbit.theta = Math.PI / 2;
+                orbit.phi = 0.04;
+                updateOrbitCamera();
+            } else if (preset === 'side') {
+                orbit.target.set(10, 22, 0);
+                orbit.radius = 195;
+                orbit.theta = Math.PI / 2;
+                orbit.phi = Math.PI / 2 - 0.06;
+                updateOrbitCamera();
+            }
+        }
+
+        /**
+         * Registra todos los eventos de botones, ratón y gestos táctiles
+         */
+        function setupEventListeners() {
+            // Botones HUD
+            document.getElementById('btn-play').addEventListener('click', () => setPlaying(!state.playing));
+            document.getElementById('btn-reset').addEventListener('click', () => {
+                setPlaying(false);
+                updateSimulation(0);
+            });
+
+            document.getElementById('btn-mode-exp').addEventListener('click', () => setMode('exp'));
+            document.getElementById('btn-mode-teo').addEventListener('click', () => setMode('teo'));
+
+            document.getElementById('btn-mass-50').addEventListener('click', () => setMass(50));
+            document.getElementById('btn-mass-250').addEventListener('click', () => setMass(250));
+
+            document.querySelectorAll('.speed-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    state.playbackSpeed = parseFloat(btn.dataset.speed);
+                    document.querySelectorAll('.speed-btn').forEach(b => {
+                        b.className = b === btn
+                            ? 'speed-btn px-2 py-1.5 rounded-md bg-slate-700 text-white font-semibold text-xs mono cursor-pointer'
+                            : 'speed-btn px-2 py-1.5 rounded-md text-slate-300 hover:bg-slate-800 text-xs mono cursor-pointer';
+                    });
+                });
+            });
+
+            document.querySelectorAll('.cam-btn').forEach(btn => {
+                btn.addEventListener('click', () => setCameraPreset(btn.dataset.cam));
+            });
+
+            document.getElementById('btn-toggle-labels').addEventListener('click', (e) => {
+                state.showLabels = !state.showLabels;
+                e.target.textContent = state.showLabels ? 'Ocultar Cotas P0–P5' : 'Mostrar Cotas P0–P5';
+            });
+
+            document.getElementById('btn-toggle-hud').addEventListener('click', () => {
+                document.getElementById('telemetry-panel').classList.toggle('hidden');
+            });
+
+            // Scrubbing directo en la barra de tiempo
+            document.getElementById('timeline-bar').addEventListener('click', (e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const ratio = THREE.MathUtils.clamp((e.clientX - rect.left) / rect.width, 0, 1);
+                const totalTime = PHYSICS_DATA[state.mode].sections.reduce((acc, s) => acc + s.t, 0);
+                setPlaying(false);
+                updateSimulation(ratio * totalTime);
+            });
+
+            // Eventos de ratón para control orbital
+            const dom = renderer.domElement;
+            dom.addEventListener('contextmenu', e => e.preventDefault());
+
+            dom.addEventListener('mousedown', (e) => {
+                if (state.cameraMode === 'follow') setCameraPreset('iso');
+                if (e.button === 2 || e.shiftKey) {
+                    orbit.isPanning = true;
+                } else {
+                    orbit.isDragging = true;
+                }
+                orbit.prevX = e.clientX;
+                orbit.prevY = e.clientY;
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (!orbit.isDragging && !orbit.isPanning) return;
+                const dx = e.clientX - orbit.prevX;
+                const dy = e.clientY - orbit.prevY;
+                orbit.prevX = e.clientX;
+                orbit.prevY = e.clientY;
+
+                if (orbit.isDragging) {
+                    orbit.theta += dx * 0.007;
+                    orbit.phi = THREE.MathUtils.clamp(orbit.phi - dy * 0.007, 0.04, Math.PI / 2 - 0.02);
+                } else if (orbit.isPanning) {
+                    const right = new THREE.Vector3(-Math.sin(orbit.theta), 0, Math.cos(orbit.theta));
+                    orbit.target.addScaledVector(right, -dx * 0.15);
+                    orbit.target.y = Math.max(0, orbit.target.y + dy * 0.15);
+                }
+                updateOrbitCamera();
+            });
+
+            window.addEventListener('mouseup', () => {
+                orbit.isDragging = false;
+                orbit.isPanning = false;
+            });
+
+            dom.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                orbit.radius = THREE.MathUtils.clamp(orbit.radius + e.deltaY * 0.12, 45, 420);
+                updateOrbitCamera();
+            }, { passive: false });
+
+            // Eventos táctiles para móviles/tablets
+            dom.addEventListener('touchstart', (e) => {
+                if (state.cameraMode === 'follow') setCameraPreset('iso');
+                if (e.touches.length === 1) {
+                    orbit.isDragging = true;
+                    orbit.prevX = e.touches[0].clientX;
+                    orbit.prevY = e.touches[0].clientY;
+                } else if (e.touches.length === 2) {
+                    orbit.isDragging = false;
+                    const dx = e.touches[0].clientX - e.touches[1].clientX;
+                    const dy = e.touches[0].clientY - e.touches[1].clientY;
+                    orbit.pinchDist = Math.hypot(dx, dy);
+                }
+            }, { passive: true });
+
+            dom.addEventListener('touchmove', (e) => {
+                if (e.touches.length === 1 && orbit.isDragging) {
+                    const dx = e.touches[0].clientX - orbit.prevX;
+                    const dy = e.touches[0].clientY - orbit.prevY;
+                    orbit.prevX = e.touches[0].clientX;
+                    orbit.prevY = e.touches[0].clientY;
+                    orbit.theta += dx * 0.008;
+                    orbit.phi = THREE.MathUtils.clamp(orbit.phi - dy * 0.008, 0.04, Math.PI / 2 - 0.02);
+                    updateOrbitCamera();
+                } else if (e.touches.length === 2) {
+                    const dx = e.touches[0].clientX - e.touches[1].clientX;
+                    const dy = e.touches[0].clientY - e.touches[1].clientY;
+                    const dist = Math.hypot(dx, dy);
+                    const delta = orbit.pinchDist - dist;
+                    orbit.pinchDist = dist;
+                    orbit.radius = THREE.MathUtils.clamp(orbit.radius + delta * 0.35, 45, 420);
+                    updateOrbitCamera();
+                }
+            }, { passive: true });
+
+            dom.addEventListener('touchend', () => {
+                orbit.isDragging = false;
+            });
+
+            // Adaptabilidad al redimensionar pantalla
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+        }
+
+        // Bucle principal de animación
+        let lastFrameTime = performance.now();
+        function animate(now) {
+            requestAnimationFrame(animate);
+            const dt = Math.min((now - lastFrameTime) / 1000, 0.1);
+            lastFrameTime = now;
+
+            if (state.playing) {
+                updateSimulation(state.simTime + dt * state.playbackSpeed);
+            }
+
+            updateProjectedLabels();
+            renderer.render(scene, camera);
+        }
+
+        // Iniciar al cargar la ventana
+        window.onload = function () {
+            initScene();
+            lastFrameTime = performance.now();
+            animate(lastFrameTime);
+        };
+    </script>
+</body>
+</html>
